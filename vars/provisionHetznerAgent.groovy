@@ -182,7 +182,7 @@ private void configureAgent(Map config) {
             -e 'agent_name=${config.agentName}' \
             -e 'ansible_user=root' \
             --private-key=/var/jenkins_home/.ssh/jenkins-hetzner-provisioner \
-            -e 'ansible_ssh_common_args=-o StrictHostKeyChecking=no' \
+            -e 'ansible_ssh_common_args=-oStrictHostKeyChecking=no' \
             /var/jenkins_home/ansible/configure-jenkins-agent.yml
     """
 }
