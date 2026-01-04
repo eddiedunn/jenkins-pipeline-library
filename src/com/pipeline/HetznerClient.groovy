@@ -127,16 +127,17 @@ class HetznerClient implements Serializable {
         conn.setReadTimeout(30000)
 
         def requestBody = JsonOutput.toJson(body)
-        conn.outputStream.withWriter('UTF-8') { writer ->
-            writer.write(requestBody)
-        }
+        def outputStream = conn.getOutputStream()
+        outputStream.write(requestBody.getBytes('UTF-8'))
+        outputStream.flush()
+        outputStream.close()
 
         if (conn.responseCode != 201) {
             def error = conn.errorStream ? conn.errorStream.text : 'Unknown error'
             throw new Exception("Hetzner API POST failed: ${conn.responseCode} - ${error}")
         }
 
-        return new JsonSlurper().parse(conn.inputStream, 'UTF-8')
+        return new JsonSlurper().parseText(conn.inputStream.text)
     }
 
     /**
@@ -154,7 +155,7 @@ class HetznerClient implements Serializable {
             throw new Exception("Hetzner API GET failed: ${conn.responseCode} - ${error}")
         }
 
-        return new JsonSlurper().parse(conn.inputStream, 'UTF-8')
+        return new JsonSlurper().parseText(conn.inputStream.text)
     }
 
     /**
