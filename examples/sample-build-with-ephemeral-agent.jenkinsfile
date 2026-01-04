@@ -46,6 +46,9 @@ pipeline {
 
     stages {
         stage('Provision Agent') {
+            agent {
+                label 'built-in'
+            }
             steps {
                 script {
                     echo "🚀 Provisioning ephemeral Hetzner agent..."
