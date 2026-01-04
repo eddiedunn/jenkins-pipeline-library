@@ -1,0 +1,131 @@
+/**
+ * Example Jenkinsfile for Python packages with security scanning.
+ *
+ * This pipeline demonstrates how to use the jenkins-pipeline-library
+ * for Python package builds with Artifact Sentinel security scanning.
+ */
+@Library('jenkins-pipeline-library') _
+
+pipeline {
+    agent any
+
+    environment {
+        PACKAGE_NAME = 'mypackage'
+        PACKAGE_VERSION = ''
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+                script {
+                    // Extract version from pyproject.toml
+                    env.PACKAGE_VERSION = sh(
+                        script: "grep -Po '(?<=version = \")[^\"]+' pyproject.toml",
+                        returnStdout: true
+                    ).trim()
+                    echo "Building ${env.PACKAGE_NAME}:${env.PACKAGE_VERSION}"
+                }
+            }
+        }
+
+        stage('Setup') {
+            steps {
+                sh '''
+                    # Install uv
+                    curl -LsSf https://astral.sh/uv/install.sh | sh
+                    export PATH="$HOME/.cargo/bin:$PATH"
+
+                    # Create venv and install
+                    uv venv .venv --python 3.11
+                    . .venv/bin/activate
+                    uv pip install -e ".[dev]"
+                '''
+            }
+        }
+
+        stage('Lint & Type Check') {
+            parallel {
+                stage('Ruff') {
+                    steps {
+                        sh '''
+                            . .venv/bin/activate
+                            ruff check src/ tests/
+                        '''
+                    }
+                }
+                stage('Mypy') {
+                    steps {
+                        sh '''
+                            . .venv/bin/activate
+                            mypy src/
+                        '''
+                    }
+                }
+            }
+        }
+
+        stage('Test') {
+            steps {
+                sh '''
+                    . .venv/bin/activate
+                    pytest tests/ -v --cov=src --cov-report=xml --junitxml=test-results.xml
+                '''
+            }
+            post {
+                always {
+                    junit 'test-results.xml'
+                }
+            }
+        }
+
+        stage('Build') {
+            steps {
+                sh '''
+                    . .venv/bin/activate
+                    python -m build
+                '''
+            }
+        }
+
+        stage('Security Scan') {
+            steps {
+                script {
+                    def result = securityScan(
+                        packageName: env.PACKAGE_NAME,
+                        packageVersion: env.PACKAGE_VERSION,
+                        failOnPolicyViolation: true
+                    )
+
+                    // Archive scan results
+                    writeJSON file: 'security-scan-results.json', json: result
+                    archiveArtifacts artifacts: 'security-scan-results.json'
+                }
+            }
+        }
+
+        stage('Upload to devpi') {
+            when {
+                branch 'main'
+            }
+            steps {
+                devpiUpload(
+                    distDir: 'dist/',
+                    credentialsId: 'devpi-credentials'
+                )
+            }
+        }
+    }
+
+    post {
+        always {
+            cleanWs()
+        }
+        success {
+            echo "Build successful: ${env.PACKAGE_NAME}:${env.PACKAGE_VERSION}"
+        }
+        failure {
+            echo "Build failed"
+        }
+    }
+}
