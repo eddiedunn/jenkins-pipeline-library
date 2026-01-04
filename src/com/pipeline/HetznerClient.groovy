@@ -11,7 +11,7 @@ import groovy.json.JsonOutput
  */
 class HetznerClient implements Serializable {
     String apiToken
-    String sshKeyName
+    String sshKeyName = 'jenkins-hetzner-provisioner@your-org'
 
     private static final String API_BASE = 'https://api.hetzner.cloud/v1'
 
