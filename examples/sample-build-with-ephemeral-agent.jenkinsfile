@@ -19,8 +19,8 @@ pipeline {
     parameters {
         choice(
             name: 'VM_SIZE',
-            choices: ['cx22', 'cx32', 'cx42'],
-            description: 'Agent VM size (cx22=2vCPU/4GB, cx32=4vCPU/8GB, cx42=8vCPU/16GB)'
+            choices: ['cpx21', 'cpx31', 'cpx41', 'cpx51'],
+            description: 'Agent VM size (cpx21=3vCPU/4GB, cpx31=4vCPU/8GB, cpx41=8vCPU/16GB, cpx51=16vCPU/32GB)'
         )
         booleanParam(
             name: 'KEEP_AGENT_ALIVE',
