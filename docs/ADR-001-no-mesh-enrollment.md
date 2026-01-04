@@ -30,13 +30,15 @@ Initial design planned to enroll ephemeral Jenkins build agents in the Headscale
 
 **Use direct SSH to ephemeral agents via public IP**, without mesh enrollment or SSH certificate signing.
 
-### What We Keep
+**IMPORTANT: This decision applies ONLY to ephemeral Jenkins agents (jenkins-agent-XX-XXXXXXXX VMs). Permanent infrastructure nodes (edge-01, security-01, build-01) continue to use Headscale mesh enrollment with step-ca SSH certificates.**
+
+### What We Keep (for ephemeral agents)
 ✅ Direct SSH via public IP
 ✅ SSH key authentication (jenkins-hetzner-provisioner key)
 ✅ Firewall rules (UFW limiting SSH to build-01 public IP - future enhancement)
 ✅ Ansible for agent configuration
 
-### What We Remove
+### What We Remove (from ephemeral agents only)
 ❌ Headscale mesh enrollment
 ❌ SSH host certificate signing with step-ca
 ❌ Mesh DNS records
@@ -142,6 +144,8 @@ Add UFW rules limiting SSH to build-01's public IP (future enhancement).
 
 ## Consequences
 
+**Note**: These consequences apply to ephemeral agents only. Permanent infrastructure (edge-01, security-01, build-01) remains unchanged and continues using Headscale mesh with full WireGuard encryption.
+
 ### Positive
 
 1. **35% faster provisioning** (45-55 seconds saved per build)
@@ -152,9 +156,9 @@ Add UFW rules limiting SSH to build-01's public IP (future enhancement).
 
 ### Negative
 
-1. **No WireGuard encryption** for build traffic (acceptable for ephemeral use)
+1. **No WireGuard encryption** for ephemeral agent build traffic (acceptable for short-lived VMs)
 2. **Manual firewall rules needed** for production (UFW limiting SSH by source IP)
-3. **Different pattern than permanent infrastructure** (could cause confusion)
+3. **Different pattern than permanent infrastructure** (ephemeral agents use direct SSH, permanent nodes use mesh)
 
 ### Neutral
 
