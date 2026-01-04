@@ -7,9 +7,9 @@ Jenkins Shared Library for provisioning **ephemeral Hetzner Cloud agents** integ
 ## 🎯 Features
 
 - **On-Demand Agents** - Spin up Hetzner VMs only when needed
-- **Zero Trust Integration** - Agents auto-enroll in Headscale mesh
+- **Two-Phase Lifecycle** - Idle timeout (5 min) + automatic cleanup when offline
 - **Parameterized Sizing** - Choose VM specs per job (cx22, cx32, cx42, etc.)
-- **Auto-Cleanup** - TTL-based destruction with optional keep-alive for debugging
+- **Direct SSH Connection** - No mesh enrollment overhead, 35% faster provisioning
 - **No Custom Images** - Uses public Debian images, configured via Ansible
 - **Portable Design** - Minimal Hetzner-specific code, easy to adapt to other providers
 
@@ -21,16 +21,25 @@ Jenkins Shared Library for provisioning **ephemeral Hetzner Cloud agents** integ
 ┌──────────────────────────────────────────────────────────────────────┐
 │  Jenkins Controller (build-01)                                       │
 │  ├─ Shared Library (this repo)                                       │
-│  └─ Hetzner API Token                                                │
+│  ├─ Hetzner API Token                                                │
+│  └─ Cleanup Job (runs every minute)                                  │
 └────────────────────┬─────────────────────────────────────────────────┘
                      │
                      ├─> Hetzner Cloud API: Create VM (Debian 13)
-                     ├─> Wait for SSH
-                     ├─> Ansible: Enroll in Headscale + Sign SSH certs
-                     ├─> Register as Jenkins agent (via mesh IP)
+                     ├─> Wait for SSH (via public IP)
+                     ├─> Ansible: Install Docker
+                     ├─> Register as Jenkins agent (via public IP)
                      ├─> Execute job
-                     └─> Destroy VM (or schedule TTL cleanup)
+                     ├─> Agent IDLE (5 minutes) → Jenkins marks OFFLINE
+                     └─> Cleanup Job: Destroy VM + Remove agent
 ```
+
+**Lifecycle:**
+1. **Provisioning** (~105-150s): VM boot + Docker install via Ansible
+2. **Execution**: Job runs on ephemeral agent (2 executors)
+3. **Idle Timeout**: Jenkins waits 5 minutes after last build
+4. **Offline Marking**: RetentionStrategy.Demand marks agent offline
+5. **Cleanup**: Automated job destroys VM and removes agent from Jenkins
 
 ---
 
@@ -172,7 +181,6 @@ Provisions an ephemeral agent on Hetzner Cloud.
 ```groovy
 [
     agentName: 'jenkins-agent-123-abc123',
-    meshIp: '100.64.x.x',
     publicIp: '95.217.x.x',
     serverId: 12345678
 ]
@@ -201,7 +209,6 @@ Destroys an ephemeral agent and cleans up resources.
 |-----|------|----------|-------------|
 | `agentName` | String | ✅ | Agent name (from `provisionHetznerAgent`) |
 | `serverId` | Long | ✅ | Hetzner server ID |
-| `meshIp` | String | ❌ | Headscale mesh IP (for logging) |
 | `publicIp` | String | ❌ | Public IP (for logging) |
 
 **Example:**
@@ -212,63 +219,88 @@ destroyHetznerAgent(env.AGENT)
 
 ---
 
-## 🧹 TTL Cleanup Job
+## 🧹 Automatic Cleanup Job
 
-Create a scheduled job to destroy expired agents:
+**REQUIRED**: Create a cleanup job to destroy VMs when agents go offline.
+
+**Why Needed**: Jenkins `RetentionStrategy.Demand` only marks agents as "offline" - it does NOT destroy the underlying Hetzner VM. Without this job, VMs accumulate and cost money.
+
+**Setup:**
+
+1. Create a new Pipeline job named `cleanup-offline-hetzner-agents`
+2. Use this Jenkinsfile:
 
 ```groovy
-// Use examples/cleanup-expired-agents.jenkinsfile
+// Use examples/cleanup-offline-agents.jenkinsfile
 @Library('jenkins-pipeline-library') _
 
-import com.pipeline.HetznerClient
-
 pipeline {
-    agent any
-    triggers { cron('H/15 * * * *') }  // Every 15 minutes
-    environment {
-        HETZNER_API_TOKEN = credentials('hetzner-api-token')
-    }
-    stages {
-        stage('Cleanup') {
-            steps {
-                script {
-                    def hetzner = new HetznerClient(
-                        apiToken: env.HETZNER_API_TOKEN,
-                        sshKeyName: 'jenkins-provisioner'
-                    )
-                    def agents = hetzner.listServers('role=jenkins-agent')
-                    def now = System.currentTimeMillis()
+    agent { label 'built-in' }
 
-                    agents.each { agent ->
-                        def ttl = agent.labels.ttl?.toLong() ?: 0
-                        if (ttl > 0 && now > ttl) {
-                            destroyHetznerAgent([
-                                agentName: agent.name,
-                                serverId: agent.id
-                            ])
-                        }
-                    }
-                }
+    triggers {
+        cron('* * * * *')  // Every minute
+    }
+
+    options {
+        buildDiscarder(logRotator(numToKeepStr: '10'))
+        disableConcurrentBuilds()
+        timeout(time: 2, unit: 'MINUTES')
+    }
+
+    stages {
+        stage('Cleanup Offline Agents') {
+            steps {
+                cleanupOfflineHetznerAgents()
             }
+        }
+    }
+
+    post {
+        failure {
+            echo '❌ Cleanup job failed - check logs'
         }
     }
 }
 ```
 
+**What It Does:**
+- Runs every minute
+- Scans for offline agents starting with `jenkins-agent-`
+- Extracts server ID from agent description
+- Destroys VM via Hetzner API
+- Removes agent from Jenkins
+
+**Operational Runbook**: See [docs/OPERATIONS-cleanup-job.md](docs/OPERATIONS-cleanup-job.md)
+
 ---
 
 ## 🛠️ Troubleshooting
 
-### Agent Fails to Enroll in Headscale
+**Comprehensive Guide**: See [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)
 
-**Symptoms:**
-- Provisioning fails at "Retrieving mesh IP from Headscale"
-- Error: `Failed to get mesh IP for jenkins-agent-xxx`
+### Ansible Worker Crash - "A worker was found in a dead state"
 
-**Solution:**
-1. Check Headscale logs: `ssh edge-01 'podman logs headscale'`
-2. Verify pre-auth key generation: `ssh edge-01 'podman exec headscale headscale preauthkeys list'`
-3. Check if agent is using bootstrap URL (IPv6): Ansible should use `headscale_bootstrap_url`
+**Symptom:**
+```
+TASK [Gathering Facts] *********************************************************
+[ERROR]: A worker was found in a dead state
+```
+
+**Root Cause:** Python 3.13's stricter argparse module rejects `-o StrictHostKeyChecking=no` (space after `-o`)
+
+**Fix:** Use `-oStrictHostKeyChecking=no` (no space) in `ansible_ssh_common_args`
+
+See: [docs/TROUBLESHOOTING.md#ansible-issues](docs/TROUBLESHOOTING.md#ansible-issues)
+
+### VMs Piling Up (Not Being Destroyed)
+
+**Symptom:** Multiple VMs running in Hetzner Cloud after builds complete
+
+**Root Cause:** `RetentionStrategy.Demand` only marks agents as "offline" - doesn't destroy VMs
+
+**Solution:** Ensure cleanup job is running (`cleanup-offline-hetzner-agents`)
+
+See: [docs/TROUBLESHOOTING.md#vm-lifecycle-issues](docs/TROUBLESHOOTING.md#vm-lifecycle-issues)
 
 ### Agent Not Connecting to Jenkins
 
@@ -276,45 +308,12 @@ pipeline {
 - Agent appears in Jenkins but status is "offline"
 - SSH connection timeout
 
-**Solution:**
-1. Verify mesh connectivity: `ssh edge-01 'podman exec headscale headscale nodes list'`
-2. Test SSH from Jenkins controller: `ssh build-01` → `ssh jenkins@<mesh-ip>`
-3. Check Jenkins SSH credentials: Ensure `jenkins-agent-ssh-key` is configured correctly
+**Common Causes:**
+1. **SSH Key Mismatch** - Verify `jenkins-hetzner-provisioner` credential
+2. **VM Not Ready Yet** - Debian 12 takes 60-90 seconds to boot
+3. **Wrong Credential ID** - Check `credentialsId: 'jenkins-hetzner-provisioner'`
 
-### VM Not Destroyed After Job
-
-**Symptoms:**
-- Hetzner Cloud shows leftover VMs
-- Cost accumulating
-
-**Solution:**
-1. Check TTL cleanup job is running: Jenkins → cleanup job logs
-2. Manually destroy:
-   ```bash
-   # List agents
-   ssh edge-01 'podman exec headscale headscale nodes list'
-
-   # Destroy via Hetzner CLI
-   hcloud server list | grep jenkins-agent
-   hcloud server delete <server-id>
-   ```
-
-### Ansible Playbook Fails
-
-**Symptoms:**
-- Error: `role 'ssh_host_cert' not found`
-- Headscale enrollment fails
-
-**Solution:**
-1. Ensure Ansible playbook is in Jenkins controller:
-   ```bash
-   ssh build-01 'ls -la /var/jenkins_home/ansible/'
-   ```
-2. Verify role exists in your-infra:
-   ```bash
-   ls /Users/tmwsiy/code/your-infra/roles/ssh_host_cert
-   ```
-3. Update playbook path in `provisionHetznerAgent.groovy` if needed
+See: [docs/TROUBLESHOOTING.md#jenkins-agent-registration](docs/TROUBLESHOOTING.md#jenkins-agent-registration)
 
 ---
 
@@ -322,10 +321,22 @@ pipeline {
 
 1. **Hetzner API Token**: Use Jenkins credentials, never hardcode
 2. **SSH Keys**: Single-purpose key for agents only (not reused elsewhere)
-3. **Pre-Auth Keys**: Single-use, 1-hour expiry
-4. **Headscale ACLs**: Restrict agent mesh access (see `your-infra/roles/headscale_dev/templates/acl.json.j2`)
+3. **SSH Key Authentication**: Key-based authentication only, no passwords
+4. **Direct SSH**: Uses public IP with SSH key (no mesh enrollment overhead)
 5. **Agent Isolation**: Agents run in `EXCLUSIVE` mode (dedicated to one job)
-6. **TTL Enforcement**: Cleanup job prevents orphaned resources
+6. **Short-Lived VMs**: Destroyed within minutes of going offline (reduced exposure)
+7. **No Persistent Secrets**: SSH key never written to VM disk
+8. **Cleanup Enforcement**: Automated job prevents orphaned VMs
+
+**Security Trade-offs** (vs. mesh enrollment):
+- ❌ No WireGuard mesh encryption (acceptable for ephemeral use)
+- ✅ SSH key authentication
+- ✅ Short-lived VMs (minutes to hours)
+- ✅ No persistent data on agents
+
+**Future Enhancement**: UFW firewall rules limiting SSH to build-01's public IP
+
+See: [docs/ADR-001-no-mesh-enrollment.md](docs/ADR-001-no-mesh-enrollment.md) for architectural rationale
 
 ---
 
@@ -382,12 +393,30 @@ ansible-playbook \
 
 ## 🚧 Future Enhancements
 
-- [ ] Support for GPU instances (Hetzner Cloud doesn't offer, but prepare for other providers)
+- [ ] UFW firewall rules limiting SSH to build-01 public IP
+- [ ] Pre-baked Docker images for faster provisioning
 - [ ] Agent pooling (warm pool of pre-provisioned agents)
 - [ ] Multi-cloud support (AWS, GCP, Azure)
-- [ ] Spot instance support (when Hetzner adds this feature)
 - [ ] Monitoring dashboard (Grafana integration)
 - [ ] Cost reporting (monthly cost breakdown)
+
+---
+
+## 📚 Documentation
+
+| Document | Description |
+|----------|-------------|
+| [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Comprehensive troubleshooting guide for Ansible, VMs, Jenkins issues |
+| [ADR-001-no-mesh-enrollment.md](docs/ADR-001-no-mesh-enrollment.md) | Architecture decision to use direct SSH instead of mesh enrollment |
+| [OPERATIONS-cleanup-job.md](docs/OPERATIONS-cleanup-job.md) | Operational runbook for the cleanup job (health checks, troubleshooting) |
+| [CHANGELOG-2026-01-04.md](docs/CHANGELOG-2026-01-04.md) | Complete change history with technical details |
+
+**Key Topics:**
+- Python 3.13 argparse compatibility fix
+- Two-phase lifecycle (idle timeout + cleanup)
+- Jenkins Groovy API for agent registration
+- Hetzner VM management
+- Common error messages and solutions
 
 ---
 
