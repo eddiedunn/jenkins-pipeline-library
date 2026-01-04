@@ -151,7 +151,8 @@ private void waitForSSH(String ip) {
         set +e
         timeout 300 bash -c '
             while true; do
-                ssh -o StrictHostKeyChecking=no \
+                ssh -i /var/jenkins_home/.ssh/jenkins-hetzner-provisioner \
+                    -o StrictHostKeyChecking=no \
                     -o ConnectTimeout=5 \
                     -o BatchMode=yes \
                     root@${ip} "echo ready" 2>/dev/null
@@ -180,6 +181,7 @@ private void configureAgent(Map config) {
             -i '${config.publicIp},' \
             -e 'agent_name=${config.agentName}' \
             -e 'ansible_user=root' \
+            --private-key=/var/jenkins_home/.ssh/jenkins-hetzner-provisioner \
             -e 'ansible_ssh_common_args=-o StrictHostKeyChecking=no' \
             /var/jenkins_home/ansible/configure-jenkins-agent.yml
     """
