@@ -32,7 +32,7 @@ def call(Map config) {
     // Set defaults
     def keepAlive = config.keepAlive ?: 0
     def debug = config.debug ?: false
-    def location = config.location ?: 'nbg1'
+    def location = config.location ?: 'fsn1'
     def image = config.image ?: 'debian-13'
     def buildId = env.BUILD_ID ?: 'manual'
     def agentName = "jenkins-agent-${buildId}-${UUID.randomUUID().toString().take(8)}"

@@ -56,7 +56,7 @@ pipeline {
                         label: 'docker-build',
                         keepAlive: params.KEEP_AGENT_ALIVE ? 60 : 0,
                         debug: params.KEEP_AGENT_ALIVE,
-                        location: 'nbg1',
+                        location: 'fsn1',
                         image: 'debian-13'
                     )
 
