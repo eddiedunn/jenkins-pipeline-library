@@ -228,12 +228,12 @@ private void registerJenkinsAgent(Map config) {
     // Write XML to temp file
     writeFile file: "/tmp/agent-${config.name}.xml", text: agentXml
 
-    // Create node via Jenkins CLI
+    // Create node via Jenkins REST API
     sh """
-        java -jar /var/jenkins_home/war/WEB-INF/lib/cli.jar \
-            -s http://localhost:8080/ \
-            -auth admin:\$(cat /var/jenkins_home/secrets/initialAdminPassword) \
-            create-node ${config.name} < /tmp/agent-${config.name}.xml
+        curl -X POST 'http://localhost:8080/computer/doCreateItem?name=${config.name}&type=hudson.slaves.DumbSlave' \
+            --user "admin:\$(cat /var/jenkins_home/secrets/initialAdminPassword)" \
+            -H 'Content-Type: application/xml' \
+            --data-binary '@/tmp/agent-${config.name}.xml'
     """
 
     // Cleanup temp file
