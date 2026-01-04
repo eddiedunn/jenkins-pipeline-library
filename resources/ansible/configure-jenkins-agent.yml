@@ -1,0 +1,216 @@
+---
+# Configure ephemeral Jenkins agent on Hetzner VM
+# This playbook:
+#   1. Enrolls the VM in Headscale mesh
+#   2. Signs SSH host keys with step-ca
+#   3. Installs Docker/Podman and build tools
+#   4. Creates Jenkins user with SSH access
+
+- name: Configure Jenkins ephemeral agent
+  hosts: all
+  become: true
+  gather_facts: true
+
+  vars:
+    agent_name: "{{ agent_name }}"
+    headscale_server_url: "https://{{ hostvars['edge-01']['ansible_default_ipv4']['address'] }}:443"
+    headscale_bootstrap_url: "http://[{{ hostvars['edge-01']['ansible_default_ipv6']['address'] }}]:8080"
+
+  tasks:
+    # ============================================================
+    # 1. Install Tailscale/Headscale client
+    # ============================================================
+    - name: Install Tailscale
+      block:
+        - name: Download Tailscale install script
+          get_url:
+            url: https://tailscale.com/install.sh
+            dest: /tmp/tailscale-install.sh
+            mode: '0755'
+
+        - name: Install Tailscale
+          shell: /tmp/tailscale-install.sh
+          args:
+            creates: /usr/bin/tailscale
+
+    # ============================================================
+    # 2. Generate Headscale pre-auth key
+    # ============================================================
+    - name: Generate single-use Headscale pre-auth key
+      delegate_to: localhost
+      shell: |
+        ssh edge-01 "podman exec headscale headscale preauthkeys create \
+          --expiration 1h \
+          --reusable=false \
+          --output json" | jq -r '.key'
+      register: preauth_key
+      changed_when: false
+      failed_when: preauth_key.stdout == ''
+
+    # ============================================================
+    # 3. Enroll in Headscale mesh
+    # ============================================================
+    - name: Enroll node in Headscale mesh
+      command: |
+        tailscale up \
+          --login-server={{ headscale_bootstrap_url }} \
+          --authkey={{ preauth_key.stdout }} \
+          --hostname={{ agent_name }} \
+          --ssh \
+          --accept-routes
+      args:
+        creates: /var/lib/tailscale/tailscaled.state
+
+    - name: Wait for mesh IP assignment
+      shell: |
+        tailscale ip -4
+      register: mesh_ip
+      retries: 12
+      delay: 5
+      until: mesh_ip.stdout != '' and mesh_ip.stdout != 'null'
+
+    - name: Display mesh IP
+      debug:
+        msg: "Agent enrolled with mesh IP: {{ mesh_ip.stdout }}"
+
+    # ============================================================
+    # 4. Sign SSH host keys with step-ca
+    # ============================================================
+    - name: Sign SSH host keys
+      include_role:
+        name: ssh_host_cert
+      when: "'ssh_host_cert' in lookup('fileglob', '/Users/tmwsiy/code/your-infra/roles/ssh_host_cert', errors='ignore')"
+
+    # Fallback if role doesn't exist (for standalone testing)
+    - name: Sign SSH host keys (manual fallback)
+      when: "'ssh_host_cert' not in lookup('fileglob', '/Users/tmwsiy/code/your-infra/roles/ssh_host_cert', errors='ignore')"
+      block:
+        - name: Gather SSH host public keys
+          shell: cat /etc/ssh/ssh_host_ed25519_key.pub
+          register: host_pubkey
+
+        - name: Request SSH certificate from step-ca
+          delegate_to: localhost
+          shell: |
+            ssh security-01 "step ssh certificate \
+              {{ agent_name }} \
+              /tmp/{{ agent_name }}-cert.pub \
+              --host \
+              --principal {{ agent_name }} \
+              --principal {{ mesh_ip.stdout }} \
+              --provisioner jenkins-ssh-host"
+          environment:
+            STEPPATH: /etc/step-ca
+
+        - name: Copy certificate to agent
+          copy:
+            src: /tmp/{{ agent_name }}-cert.pub
+            dest: /etc/ssh/ssh_host_ed25519_key-cert.pub
+            mode: '0644'
+
+        - name: Configure sshd to use certificate
+          lineinfile:
+            path: /etc/ssh/sshd_config
+            line: "HostCertificate /etc/ssh/ssh_host_ed25519_key-cert.pub"
+            state: present
+          notify: restart sshd
+
+    # ============================================================
+    # 5. Install container runtime and build tools
+    # ============================================================
+    - name: Install build dependencies
+      apt:
+        name:
+          - podman
+          - docker.io
+          - docker-compose
+          - openjdk-21-jdk
+          - maven
+          - git
+          - curl
+          - jq
+          - python3
+          - python3-pip
+          - build-essential
+        state: present
+        update_cache: true
+
+    - name: Start and enable Docker
+      systemd:
+        name: docker
+        state: started
+        enabled: true
+
+    # ============================================================
+    # 6. Create Jenkins user
+    # ============================================================
+    - name: Create jenkins user
+      user:
+        name: jenkins
+        shell: /bin/bash
+        groups:
+          - docker
+          - sudo
+        append: true
+        create_home: true
+
+    - name: Allow jenkins user passwordless sudo
+      copy:
+        content: "jenkins ALL=(ALL) NOPASSWD:ALL\n"
+        dest: /etc/sudoers.d/jenkins
+        mode: '0440'
+        validate: 'visudo -cf %s'
+
+    - name: Create .ssh directory for jenkins user
+      file:
+        path: /home/jenkins/.ssh
+        state: directory
+        owner: jenkins
+        group: jenkins
+        mode: '0700'
+
+    # ============================================================
+    # 7. Install Jenkins SSH public key
+    # ============================================================
+    - name: Retrieve Jenkins SSH public key from gopass
+      delegate_to: localhost
+      shell: gopass show hetzner/jenkins-provisioner-ssh-key-pub
+      register: jenkins_ssh_pubkey
+      changed_when: false
+
+    - name: Add Jenkins SSH key to authorized_keys
+      authorized_key:
+        user: jenkins
+        key: "{{ jenkins_ssh_pubkey.stdout }}"
+        state: present
+
+    # ============================================================
+    # 8. Configure trust for step-ca root certificate
+    # ============================================================
+    - name: Create step-ca trust directory
+      file:
+        path: /usr/local/share/ca-certificates/your-org
+        state: directory
+        mode: '0755'
+
+    - name: Retrieve step-ca root certificate
+      delegate_to: localhost
+      shell: gopass show your-org-ca/root-ca/cert
+      register: root_ca_cert
+      changed_when: false
+
+    - name: Install step-ca root certificate
+      copy:
+        content: "{{ root_ca_cert.stdout }}"
+        dest: /usr/local/share/ca-certificates/your-org/root-ca.crt
+        mode: '0644'
+
+    - name: Update CA certificates
+      command: update-ca-certificates
+      changed_when: true
+
+  handlers:
+    - name: restart sshd
+      systemd:
+        name: sshd
+        state: restarted

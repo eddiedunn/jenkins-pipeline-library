@@ -1,0 +1,151 @@
+/**
+ * Example: Build with Ephemeral Hetzner Agent
+ *
+ * This Jenkinsfile demonstrates how to use the jenkins-pipeline-library
+ * to provision an ephemeral agent on Hetzner Cloud, run a build, and
+ * automatically destroy the agent when done.
+ *
+ * Features:
+ * - Parameterized VM sizing
+ * - Debug mode to keep agent alive on failure
+ * - Automatic cleanup in post block
+ */
+
+@Library('jenkins-pipeline-library') _
+
+pipeline {
+    agent none
+
+    parameters {
+        choice(
+            name: 'VM_SIZE',
+            choices: ['cx22', 'cx32', 'cx42'],
+            description: 'Agent VM size (cx22=2vCPU/4GB, cx32=4vCPU/8GB, cx42=8vCPU/16GB)'
+        )
+        booleanParam(
+            name: 'KEEP_AGENT_ALIVE',
+            defaultValue: false,
+            description: 'Keep agent alive for 60 minutes after build (for debugging)'
+        )
+        string(
+            name: 'GIT_REPO',
+            defaultValue: 'https://github.com/example/example-app.git',
+            description: 'Git repository to build'
+        )
+        string(
+            name: 'GIT_BRANCH',
+            defaultValue: 'main',
+            description: 'Git branch to build'
+        )
+    }
+
+    environment {
+        HETZNER_API_TOKEN = credentials('hetzner-api-token')
+        HARBOR_REGISTRY = 'harbor.mesh.example.com'
+    }
+
+    stages {
+        stage('Provision Agent') {
+            steps {
+                script {
+                    echo "🚀 Provisioning ephemeral Hetzner agent..."
+
+                    // Provision agent and store details in environment
+                    env.AGENT_INFO = provisionHetznerAgent(
+                        vmSize: params.VM_SIZE,
+                        label: 'docker-build',
+                        keepAlive: params.KEEP_AGENT_ALIVE ? 60 : 0,
+                        debug: params.KEEP_AGENT_ALIVE,
+                        location: 'nbg1',
+                        image: 'debian-13'
+                    )
+
+                    echo "✅ Agent provisioned: ${env.AGENT_INFO.agentName}"
+                    echo "   Mesh IP: ${env.AGENT_INFO.meshIp}"
+                    echo "   Public IP: ${env.AGENT_INFO.publicIp}"
+                }
+            }
+        }
+
+        stage('Build') {
+            agent {
+                label env.AGENT_INFO.agentName
+            }
+            steps {
+                echo "📦 Building application on ephemeral agent..."
+
+                // Checkout code
+                git branch: params.GIT_BRANCH, url: params.GIT_REPO
+
+                // Example: Docker build
+                sh '''
+                    docker build -t myapp:${BUILD_NUMBER} .
+                    docker tag myapp:${BUILD_NUMBER} ${HARBOR_REGISTRY}/library/myapp:${BUILD_NUMBER}
+                    docker tag myapp:${BUILD_NUMBER} ${HARBOR_REGISTRY}/library/myapp:latest
+                '''
+            }
+        }
+
+        stage('Test') {
+            agent {
+                label env.AGENT_INFO.agentName
+            }
+            steps {
+                echo "🧪 Running tests..."
+
+                sh '''
+                    docker run --rm myapp:${BUILD_NUMBER} pytest
+                '''
+            }
+        }
+
+        stage('Push to Harbor') {
+            agent {
+                label env.AGENT_INFO.agentName
+            }
+            steps {
+                echo "📤 Pushing to Harbor registry..."
+
+                withCredentials([usernamePassword(
+                    credentialsId: 'harbor-credentials',
+                    usernameVariable: 'HARBOR_USER',
+                    passwordVariable: 'HARBOR_PASS'
+                )]) {
+                    sh '''
+                        echo $HARBOR_PASS | docker login ${HARBOR_REGISTRY} -u $HARBOR_USER --password-stdin
+                        docker push ${HARBOR_REGISTRY}/library/myapp:${BUILD_NUMBER}
+                        docker push ${HARBOR_REGISTRY}/library/myapp:latest
+                    '''
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            script {
+                if (!params.KEEP_AGENT_ALIVE && env.AGENT_INFO) {
+                    echo "🧹 Destroying ephemeral agent..."
+                    destroyHetznerAgent(env.AGENT_INFO)
+                } else if (params.KEEP_AGENT_ALIVE && env.AGENT_INFO) {
+                    echo "⚠️  Agent kept alive for debugging (60 minutes TTL)"
+                    echo "   SSH: ssh jenkins@${env.AGENT_INFO.meshIp}"
+                    echo "   Cleanup job will destroy it automatically after TTL expires"
+                }
+            }
+        }
+        success {
+            echo "✅ Build completed successfully!"
+        }
+        failure {
+            echo "❌ Build failed"
+            script {
+                if (params.KEEP_AGENT_ALIVE && env.AGENT_INFO) {
+                    echo "🔍 Debug mode: Agent left running for investigation"
+                    echo "   Public IP: ${env.AGENT_INFO.publicIp}"
+                    echo "   Mesh IP: ${env.AGENT_INFO.meshIp}"
+                }
+            }
+        }
+    }
+}

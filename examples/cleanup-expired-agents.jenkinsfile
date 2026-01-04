@@ -1,0 +1,126 @@
+/**
+ * TTL-based Agent Cleanup Job
+ *
+ * This job runs periodically to destroy ephemeral agents that have exceeded
+ * their TTL (Time To Live). It queries Hetzner for all VMs labeled as
+ * jenkins-agent and checks if their TTL timestamp has expired.
+ *
+ * Schedule: Every 15 minutes
+ *
+ * Required: HETZNER_API_TOKEN in Jenkins credentials
+ */
+
+@Library('jenkins-pipeline-library') _
+
+import com.pipeline.HetznerClient
+
+pipeline {
+    agent {
+        label 'master'
+    }
+
+    triggers {
+        // Run every 15 minutes
+        cron('H/15 * * * *')
+    }
+
+    environment {
+        HETZNER_API_TOKEN = credentials('hetzner-api-token')
+    }
+
+    options {
+        buildDiscarder(logRotator(numToKeepStr: '30'))
+        timeout(time: 10, unit: 'MINUTES')
+    }
+
+    stages {
+        stage('Cleanup Expired Agents') {
+            steps {
+                script {
+                    echo "🧹 Starting TTL-based agent cleanup..."
+
+                    def hetznerClient = new HetznerClient(
+                        apiToken: env.HETZNER_API_TOKEN,
+                        sshKeyName: 'jenkins-provisioner'
+                    )
+
+                    // Get all servers labeled as jenkins-agent
+                    def agents = hetznerClient.listServers('role=jenkins-agent')
+                    echo "Found ${agents.size()} Jenkins agents in Hetzner Cloud"
+
+                    if (agents.size() == 0) {
+                        echo "No agents to process"
+                        return
+                    }
+
+                    def now = System.currentTimeMillis()
+                    def expiredCount = 0
+                    def destroyedCount = 0
+                    def errorCount = 0
+
+                    agents.each { agent ->
+                        def ttl = agent.labels.ttl?.toLong() ?: 0
+                        def agentName = agent.name
+
+                        echo "Checking agent: ${agentName} (ID: ${agent.id})"
+                        echo "  Status: ${agent.status}"
+                        echo "  TTL: ${ttl}"
+                        echo "  Current time: ${now}"
+
+                        // TTL = 0 means destroy immediately (should have been destroyed already)
+                        // TTL > 0 means destroy after timestamp
+                        if (ttl == 0) {
+                            echo "  ⚠️  Agent has TTL=0 (should have been destroyed immediately)"
+                            expiredCount++
+                        } else if (now > ttl) {
+                            echo "  ⏰ Agent has expired (${(now - ttl) / 60000} minutes ago)"
+                            expiredCount++
+                        } else {
+                            def remainingMinutes = (ttl - now) / 60000
+                            echo "  ✅ Agent not expired (${remainingMinutes.round(1)} minutes remaining)"
+                            return  // Continue to next agent
+                        }
+
+                        // Agent is expired, destroy it
+                        try {
+                            echo "  🧹 Destroying expired agent: ${agentName}"
+
+                            destroyHetznerAgent([
+                                agentName: agentName,
+                                serverId: agent.id
+                            ])
+
+                            destroyedCount++
+                            echo "  ✅ Agent destroyed successfully"
+
+                        } catch (Exception e) {
+                            errorCount++
+                            echo "  ❌ Failed to destroy agent: ${e.message}"
+                        }
+                    }
+
+                    // Summary
+                    echo ""
+                    echo "🎯 Cleanup Summary:"
+                    echo "   Total agents: ${agents.size()}"
+                    echo "   Expired agents: ${expiredCount}"
+                    echo "   Successfully destroyed: ${destroyedCount}"
+                    echo "   Errors: ${errorCount}"
+
+                    if (errorCount > 0) {
+                        unstable("Some agents failed to destroy")
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        failure {
+            echo "❌ Cleanup job failed"
+        }
+        success {
+            echo "✅ Cleanup job completed successfully"
+        }
+    }
+}
