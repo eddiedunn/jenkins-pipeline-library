@@ -112,7 +112,6 @@ def call(Map config) {
 
         return [
             agentName: agentName,
-            meshIp: meshIp,
             publicIp: server.publicIp,
             serverId: server.id
         ]
@@ -232,7 +231,13 @@ private void registerJenkinsAgent(Map config) {
         slave.setNumExecutors(2)
         slave.setMode(hudson.model.Node.Mode.EXCLUSIVE)
         slave.setLabelString(config.label)
-        slave.setRetentionStrategy(new hudson.slaves.RetentionStrategy.Always())
+
+        // Idle timeout: keep agent alive for 5 minutes after last build
+        // This allows multiple builds to reuse the same agent, reducing VM churn
+        slave.setRetentionStrategy(new hudson.slaves.RetentionStrategy.Demand(
+            5,  // inDemandDelay: minutes to wait before taking agent offline after idle
+            1   // idleDelay: minutes between idle checks
+        ))
 
         // Add node to Jenkins
         jenkins.model.Jenkins.instance.addNode(slave)
