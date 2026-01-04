@@ -55,7 +55,7 @@ def call(Map config) {
     // Initialize Hetzner client
     def hetznerClient = new HetznerClient(
         apiToken: hetznerToken,
-        sshKeyName: 'jenkins-provisioner'
+        sshKeyName: 'jenkins-hetzner-provisioner@your-org'
     )
 
     def server = null
