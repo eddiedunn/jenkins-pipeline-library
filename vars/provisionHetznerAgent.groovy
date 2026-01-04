@@ -94,16 +94,11 @@ def call(Map config) {
         )
         echo "✅ Agent configured"
 
-        // 4. Get mesh IP from Headscale
-        echo "🔍 Retrieving mesh IP from Headscale..."
-        meshIp = getMeshIp(agentName)
-        echo "✅ Agent enrolled in mesh: ${meshIp}"
-
-        // 5. Register agent with Jenkins
+        // 4. Register agent with Jenkins (using public IP - no mesh enrollment)
         echo "📝 Registering agent with Jenkins..."
         registerJenkinsAgent(
             name: agentName,
-            meshIp: meshIp,
+            publicIp: server.publicIp,
             label: config.label
         )
         echo "✅ Agent registered with Jenkins"
@@ -213,15 +208,15 @@ private void registerJenkinsAgent(Map config) {
     def agentXml = """<?xml version='1.1' encoding='UTF-8'?>
 <slave>
   <name>${config.name}</name>
-  <description>Ephemeral Hetzner agent (mesh IP: ${config.meshIp})</description>
-  <remoteFS>/home/jenkins</remoteFS>
+  <description>Ephemeral Hetzner agent (public IP: ${config.publicIp})</description>
+  <remoteFS>/root</remoteFS>
   <numExecutors>2</numExecutors>
   <mode>EXCLUSIVE</mode>
   <retentionStrategy class="hudson.slaves.RetentionStrategy\$Always"/>
   <launcher class="hudson.plugins.sshslaves.SSHLauncher">
-    <host>${config.meshIp}</host>
+    <host>${config.publicIp}</host>
     <port>22</port>
-    <credentialsId>jenkins-agent-ssh-key</credentialsId>
+    <credentialsId>jenkins-hetzner-provisioner</credentialsId>
     <maxNumRetries>3</maxNumRetries>
     <retryWaitTime>30</retryWaitTime>
     <sshHostKeyVerificationStrategy class="hudson.plugins.sshslaves.verifiers.NonVerifyingKeyVerificationStrategy"/>
