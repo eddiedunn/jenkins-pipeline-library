@@ -99,6 +99,7 @@ def call(Map config) {
         registerJenkinsAgent(
             name: agentName,
             publicIp: server.publicIp,
+            serverId: server.id,
             label: config.label
         )
         echo "✅ Agent registered with Jenkins"
@@ -222,11 +223,13 @@ private void registerJenkinsAgent(Map config) {
         )
 
         // Create DumbSlave (permanent agent)
+        // Store server ID in description for cleanup job
         def slave = new hudson.slaves.DumbSlave(
             config.name,                                                // name
             "/root",                                                    // remoteFS
             launcher                                                    // launcher
         )
+        slave.setNodeDescription("Ephemeral Hetzner agent | Server ID: ${config.serverId} | IP: ${config.publicIp}")
 
         slave.setNumExecutors(2)
         slave.setMode(hudson.model.Node.Mode.EXCLUSIVE)

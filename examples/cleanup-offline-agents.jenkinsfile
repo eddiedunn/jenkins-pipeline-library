@@ -1,0 +1,47 @@
+@Library('jenkins-pipeline-library') _
+
+/**
+ * Cleanup Job for Offline Hetzner Ephemeral Agents
+ *
+ * This job runs every minute and:
+ * 1. Finds offline agents with names starting with "jenkins-agent-"
+ * 2. Destroys their Hetzner VMs
+ * 3. Removes them from Jenkins
+ *
+ * Schedule: Every minute (H * * * *)
+ *
+ * Required Credentials:
+ * - hetzner-api-token (Secret text with Hetzner Cloud API token)
+ */
+
+pipeline {
+    agent { label 'built-in' }
+
+    // Run every minute
+    triggers {
+        cron('* * * * *')
+    }
+
+    options {
+        // Don't keep build history forever
+        buildDiscarder(logRotator(numToKeepStr: '10'))
+        // Don't run concurrently
+        disableConcurrentBuilds()
+        // Timeout after 2 minutes
+        timeout(time: 2, unit: 'MINUTES')
+    }
+
+    stages {
+        stage('Cleanup Offline Agents') {
+            steps {
+                cleanupOfflineHetznerAgents()
+            }
+        }
+    }
+
+    post {
+        failure {
+            echo '❌ Cleanup job failed - check logs'
+        }
+    }
+}
