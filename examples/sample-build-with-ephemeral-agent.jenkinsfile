@@ -19,8 +19,8 @@ pipeline {
     parameters {
         choice(
             name: 'VM_SIZE',
-            choices: ['cpx21', 'cpx31', 'cpx41', 'cpx51'],
-            description: 'Agent VM size (cpx21=3vCPU/4GB, cpx31=4vCPU/8GB, cpx41=8vCPU/16GB, cpx51=16vCPU/32GB)'
+            choices: ['ccx13', 'ccx23', 'ccx33', 'ccx43'],
+            description: 'Agent VM size (ccx13=2vCPU/8GB, ccx23=4vCPU/16GB, ccx33=8vCPU/32GB, ccx43=16vCPU/64GB)'
         )
         booleanParam(
             name: 'KEEP_AGENT_ALIVE',
@@ -57,7 +57,7 @@ pipeline {
                         keepAlive: params.KEEP_AGENT_ALIVE ? 60 : 0,
                         debug: params.KEEP_AGENT_ALIVE,
                         location: 'fsn1',
-                        image: 'debian-13'
+                        image: 'debian-12'
                     )
 
                     echo "✅ Agent provisioned: ${env.AGENT_INFO.agentName}"
