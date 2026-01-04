@@ -205,39 +205,44 @@ private String getMeshIp(String agentName) {
  * Register agent with Jenkins via XML configuration.
  */
 private void registerJenkinsAgent(Map config) {
-    def agentXml = """<?xml version='1.1' encoding='UTF-8'?>
-<slave>
-  <name>${config.name}</name>
-  <description>Ephemeral Hetzner agent (public IP: ${config.publicIp})</description>
-  <remoteFS>/root</remoteFS>
-  <numExecutors>2</numExecutors>
-  <mode>EXCLUSIVE</mode>
-  <retentionStrategy class="hudson.slaves.RetentionStrategy\$Always"/>
-  <launcher class="hudson.plugins.sshslaves.SSHLauncher">
-    <host>${config.publicIp}</host>
-    <port>22</port>
-    <credentialsId>jenkins-hetzner-provisioner</credentialsId>
-    <maxNumRetries>3</maxNumRetries>
-    <retryWaitTime>30</retryWaitTime>
-    <sshHostKeyVerificationStrategy class="hudson.plugins.sshslaves.verifiers.NonVerifyingKeyVerificationStrategy"/>
-  </launcher>
-  <label>${config.label}</label>
-  <nodeProperties/>
-</slave>"""
+    // Use Jenkins Script Console API (no authentication needed when running inside Jenkins)
+    script {
+        // Import required classes
+        import hudson.model.*
+        import hudson.plugins.sshslaves.*
+        import hudson.slaves.*
+        import jenkins.model.Jenkins
 
-    // Write XML to temp file
-    writeFile file: "/tmp/agent-${config.name}.xml", text: agentXml
+        // Create SSH launcher
+        def launcher = new SSHLauncher(
+            config.publicIp,                                           // host
+            22,                                                         // port
+            'jenkins-hetzner-provisioner',                            // credentialsId
+            null,                                                       // jvmOptions
+            null,                                                       // javaPath
+            null,                                                       // prefixStartSlaveCmd
+            null,                                                       // suffixStartSlaveCmd
+            null,                                                       // launchTimeoutSeconds
+            3,                                                          // maxNumRetries
+            30,                                                         // retryWaitTime
+            new hudson.plugins.sshslaves.verifiers.NonVerifyingKeyVerificationStrategy() // sshHostKeyVerificationStrategy
+        )
 
-    // Create node via Jenkins REST API
-    sh """
-        curl -X POST 'http://localhost:8080/computer/doCreateItem?name=${config.name}&type=hudson.slaves.DumbSlave' \
-            --user "admin:\$(cat /var/jenkins_home/secrets/initialAdminPassword)" \
-            -H 'Content-Type: application/xml' \
-            --data-binary '@/tmp/agent-${config.name}.xml'
-    """
+        // Create DumbSlave (permanent agent)
+        def slave = new DumbSlave(
+            config.name,                                                // name
+            "/root",                                                    // remoteFS
+            launcher                                                    // launcher
+        )
 
-    // Cleanup temp file
-    sh "rm -f /tmp/agent-${config.name}.xml"
+        slave.setNumExecutors(2)
+        slave.setMode(Node.Mode.EXCLUSIVE)
+        slave.setLabelString(config.label)
+        slave.setRetentionStrategy(new RetentionStrategy.Always())
+
+        // Add node to Jenkins
+        Jenkins.instance.addNode(slave)
+    }
 }
 
 /**
