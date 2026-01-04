@@ -205,16 +205,10 @@ private String getMeshIp(String agentName) {
  * Register agent with Jenkins via XML configuration.
  */
 private void registerJenkinsAgent(Map config) {
-    // Use Jenkins Script Console API (no authentication needed when running inside Jenkins)
+    // Use Jenkins Groovy API with fully qualified class names
     script {
-        // Import required classes
-        import hudson.model.*
-        import hudson.plugins.sshslaves.*
-        import hudson.slaves.*
-        import jenkins.model.Jenkins
-
         // Create SSH launcher
-        def launcher = new SSHLauncher(
+        def launcher = new hudson.plugins.sshslaves.SSHLauncher(
             config.publicIp,                                           // host
             22,                                                         // port
             'jenkins-hetzner-provisioner',                            // credentialsId
@@ -229,19 +223,19 @@ private void registerJenkinsAgent(Map config) {
         )
 
         // Create DumbSlave (permanent agent)
-        def slave = new DumbSlave(
+        def slave = new hudson.slaves.DumbSlave(
             config.name,                                                // name
             "/root",                                                    // remoteFS
             launcher                                                    // launcher
         )
 
         slave.setNumExecutors(2)
-        slave.setMode(Node.Mode.EXCLUSIVE)
+        slave.setMode(hudson.model.Node.Mode.EXCLUSIVE)
         slave.setLabelString(config.label)
-        slave.setRetentionStrategy(new RetentionStrategy.Always())
+        slave.setRetentionStrategy(new hudson.slaves.RetentionStrategy.Always())
 
         // Add node to Jenkins
-        Jenkins.instance.addNode(slave)
+        jenkins.model.Jenkins.instance.addNode(slave)
     }
 }
 
