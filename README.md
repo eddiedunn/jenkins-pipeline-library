@@ -1,6 +1,6 @@
-# Star Blue Jenkins Pipeline Library
+# Jenkins Pipeline Library
 
-Jenkins Shared Library for provisioning **ephemeral Hetzner Cloud agents** integrated with the Star Blue Solutions infrastructure (Headscale mesh, step-ca PKI, Zero Trust networking).
+Jenkins Shared Library for provisioning **ephemeral Hetzner Cloud agents** integrated with your infrastructure (Headscale mesh, step-ca PKI, Zero Trust networking).
 
 ---
 
@@ -773,4 +773,4 @@ MIT License - See [LICENSE](LICENSE)
 
 ---
 
-**Built with ❤️ for Star Blue Solutions Zero Trust Infrastructure**
+**Built with ❤️ for Zero Trust Infrastructure**
