@@ -1,6 +1,6 @@
 @Library('jenkins-pipeline-library') _
 
-pythonPipeline {
+pythonPipeline {  // TODO: rename to pipelineLibrary {} once pythonPipeline.groovy is renamed
     strategy = 'uv-python'
 
     // Test different configurations

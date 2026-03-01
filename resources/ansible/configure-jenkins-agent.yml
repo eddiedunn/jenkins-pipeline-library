@@ -79,11 +79,11 @@
     - name: Sign SSH host keys
       include_role:
         name: ssh_host_cert
-      when: "'ssh_host_cert' in lookup('fileglob', '/Users/tmwsiy/code/your-infra/roles/ssh_host_cert', errors='ignore')"
+      when: ssh_host_cert_role_available | default(false)
 
     # Fallback if role doesn't exist (for standalone testing)
     - name: Sign SSH host keys (manual fallback)
-      when: "'ssh_host_cert' not in lookup('fileglob', '/Users/tmwsiy/code/your-infra/roles/ssh_host_cert', errors='ignore')"
+      when: not (ssh_host_cert_role_available | default(false))
       block:
         - name: Gather SSH host public keys
           shell: cat /etc/ssh/ssh_host_ed25519_key.pub
@@ -189,7 +189,7 @@
     # ============================================================
     - name: Create step-ca trust directory
       file:
-        path: /usr/local/share/ca-certificates/your-org
+        path: /usr/local/share/ca-certificates/internal
         state: directory
         mode: '0755'
 
@@ -202,7 +202,7 @@
     - name: Install step-ca root certificate
       copy:
         content: "{{ root_ca_cert.stdout }}"
-        dest: /usr/local/share/ca-certificates/your-org/root-ca.crt
+        dest: /usr/local/share/ca-certificates/internal/root-ca.crt
         mode: '0644'
 
     - name: Update CA certificates

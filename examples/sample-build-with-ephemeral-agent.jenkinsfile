@@ -41,7 +41,7 @@ pipeline {
 
     environment {
         HETZNER_API_TOKEN = credentials('hetzner-api-token')
-        HARBOR_REGISTRY = 'harbor.mesh.example.com'
+        HARBOR_REGISTRY = 'harbor.your-domain.example.com'
     }
 
     stages {
