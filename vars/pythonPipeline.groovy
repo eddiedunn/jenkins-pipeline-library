@@ -1,144 +1,194 @@
 #!/usr/bin/env groovy
 
+import com.pipeline.ci.RuntimeVersionManager
+import com.pipeline.ci.HooksManager
+import com.pipeline.ci.strategies.PipelineStrategy
+import com.pipeline.ci.strategies.UVPythonPipelineStrategy
+import com.pipeline.ci.strategies.DockerBuildStrategy
+
 /**
- * Complete Python package pipeline with security scanning.
+ * Main entry point for the Jenkins Pipeline Library
  *
- * This pipeline:
- * 1. Checks out code
- * 2. Sets up Python environment (uv)
- * 3. Runs tests
- * 4. Builds package
- * 5. Security scans via Artifact Sentinel
- * 6. Uploads to devpi (if security passes)
+ * This is the primary DSL closure that orchestrates pipeline execution with:
+ * - Strategy pattern for different project types (Python, Docker, etc.)
+ * - Runtime version management (JDK, Python, Node, etc.)
+ * - Lifecycle hooks for custom behavior injection
+ * - Configuration merging (user config + strategy defaults)
  *
- * Usage in Jenkinsfile:
- *   @Library('jenkins-pipeline-library') _
- *   pythonPipeline(
- *       packageName: 'mypackage',
- *       pythonVersion: '3.11'
- *   )
+ * Usage Example:
+ * ```groovy
+ * @Library('pipeline-library') _
+ * pipelineLibrary {
+ *     strategy = 'uv-python'  // or 'docker-build', or auto-detect
+ *     pypiIndexUrl = 'https://pypi.org/simple'
+ *     publishWheel = true
+ *     publishImage = false
+ *
+ *     runtimeVersions = [
+ *         python: '3.11',
+ *         jdk: '17'
+ *     ]
+ *
+ *     hooks {
+ *         beforeTest {
+ *             // Custom hook implementation
+ *             echo "Setting up test environment..."
+ *         }
+ *         afterTest {
+ *             // Cleanup
+ *             echo "Cleaning up test environment..."
+ *         }
+ *     }
+ * }
+ * ```
  */
-def call(Map config = [:]) {
-    def packageName = config.packageName ?: error("packageName is required")
-    def pythonVersion = config.pythonVersion ?: '3.11'
-    def runTests = config.runTests != false  // default true
-    def runSecurityScan = config.runSecurityScan != false  // default true
-    def uploadToDevpi = config.uploadToDevpi != false  // default true
-    def devpiCredentialsId = config.devpiCredentialsId ?: 'devpi-credentials'
+def call(Closure body) {
+    // Parse configuration from DSL closure
+    def config = [:]
+    body.resolveStrategy = Closure.DELEGATE_FIRST
+    body.delegate = config
+    body()
 
-    pipeline {
-        agent any
+    // Initialize infrastructure components
+    echo "[PIPELINE] Initializing Pipeline Library..."
 
-        environment {
-            PACKAGE_NAME = "${packageName}"
-            UV_SYSTEM_PYTHON = 'true'
+    // 1. Create RuntimeVersionManager
+    RuntimeVersionManager versionManager = new RuntimeVersionManager(
+        this,
+        config.runtimeVersions ?: [:],
+        config.dockerRegistry
+    )
+    echo "[PIPELINE] RuntimeVersionManager initialized with versions: ${versionManager.getAllVersions()}"
+
+    // 2. Create HooksManager
+    HooksManager hooksManager = new HooksManager()
+
+    // Register hooks if provided via the hooks {} block
+    if (config.hooks instanceof Closure) {
+        def hooksConfig = [:]
+        Closure hooksClosure = config.hooks as Closure
+        hooksClosure.resolveStrategy = Closure.DELEGATE_FIRST
+        hooksClosure.delegate = new HooksRegistrar(hooksManager)
+        hooksClosure()
+        echo "[PIPELINE] Registered hooks: ${hooksManager.getRegisteredHooks()}"
+    }
+
+    // 3. Select or auto-detect strategy
+    PipelineStrategy strategy = null
+    String strategyName = config.strategy
+
+    if (strategyName) {
+        // User explicitly specified strategy
+        echo "[PIPELINE] User-specified strategy: ${strategyName}"
+        strategy = instantiateStrategy(strategyName)
+
+        if (!strategy) {
+            error("[PIPELINE] Strategy '${strategyName}' not found. Available strategies: uv-python, docker-build")
         }
 
-        stages {
-            stage('Checkout') {
-                steps {
-                    checkout scm
-                }
-            }
+        // Validate that the selected strategy can execute
+        if (!strategy.validate(this)) {
+            echo "[PIPELINE] WARNING: Strategy '${strategyName}' validation failed. Project may not be compatible."
+            echo "[PIPELINE] Continuing anyway since strategy was explicitly specified..."
+        }
+    } else {
+        // Auto-detect strategy
+        echo "[PIPELINE] Auto-detecting strategy..."
+        strategy = autoDetectStrategy()
 
-            stage('Setup Python') {
-                steps {
-                    sh '''
-                        # Install uv if not present
-                        if ! command -v uv &> /dev/null; then
-                            curl -LsSf https://astral.sh/uv/install.sh | sh
-                            export PATH="$HOME/.cargo/bin:$PATH"
-                        fi
-
-                        # Create venv and install deps
-                        uv venv .venv --python ${pythonVersion}
-                        . .venv/bin/activate
-                        uv pip install -e ".[dev]"
-                    '''
-                }
-            }
-
-            stage('Lint') {
-                steps {
-                    sh '''
-                        . .venv/bin/activate
-                        uv pip install ruff
-                        ruff check src/ tests/ || true
-                    '''
-                }
-            }
-
-            stage('Test') {
-                when { expression { runTests } }
-                steps {
-                    sh '''
-                        . .venv/bin/activate
-                        uv pip install pytest pytest-cov
-                        pytest tests/ -v --cov=src --cov-report=xml
-                    '''
-                }
-                post {
-                    always {
-                        junit allowEmptyResults: true, testResults: '**/test-results.xml'
-                        publishCoverage adapters: [coberturaAdapter('coverage.xml')]
-                    }
-                }
-            }
-
-            stage('Build') {
-                steps {
-                    sh '''
-                        . .venv/bin/activate
-                        uv pip install build
-                        python -m build
-                    '''
-                }
-            }
-
-            stage('Security Scan') {
-                when { expression { runSecurityScan } }
-                steps {
-                    script {
-                        // Extract version from pyproject.toml or setup.py
-                        def version = sh(
-                            script: "grep -Po '(?<=version = \")[^\"]+' pyproject.toml || echo '0.0.0'",
-                            returnStdout: true
-                        ).trim()
-
-                        def scanResult = securityScan(
-                            packageName: packageName,
-                            packageVersion: version,
-                            failOnPolicyViolation: true
-                        )
-
-                        env.SECURITY_SCAN_PASSED = scanResult.policy_passed ? 'true' : 'false'
-                    }
-                }
-            }
-
-            stage('Upload to devpi') {
-                when {
-                    expression { uploadToDevpi && env.SECURITY_SCAN_PASSED == 'true' }
-                }
-                steps {
-                    devpiUpload(
-                        distDir: 'dist/',
-                        credentialsId: devpiCredentialsId
-                    )
-                }
-            }
+        if (!strategy) {
+            error("[PIPELINE] Could not auto-detect project type. Please specify 'strategy' parameter. Available: uv-python, docker-build")
         }
 
-        post {
-            always {
-                cleanWs()
-            }
-            success {
-                echo "Pipeline completed successfully"
-            }
-            failure {
-                echo "Pipeline failed"
-            }
+        echo "[PIPELINE] Auto-detected strategy: ${strategy.getName()}"
+    }
+
+    // 4. Merge configuration (user config overrides strategy defaults)
+    Map strategyDefaults = strategy.getDefaultConfig()
+    Map mergedConfig = strategyDefaults + config
+
+    // Add infrastructure components to config
+    mergedConfig.versionManager = versionManager
+    mergedConfig.hooks = hooksManager
+
+    // 5. Log strategy selection and version info
+    echo "[PIPELINE] =========================================="
+    echo "[PIPELINE] Strategy: ${strategy.getName()}"
+    echo "[PIPELINE] Python version: ${versionManager.getVersion('python')}"
+    echo "[PIPELINE] JDK version: ${versionManager.getVersion('jdk')}"
+    echo "[PIPELINE] Docker registry: ${versionManager.getRegistry()}"
+    echo "[PIPELINE] Registered hooks: ${hooksManager.getRegisteredHooks()}"
+    echo "[PIPELINE] =========================================="
+
+    // 6. Execute strategy with merged configuration
+    try {
+        echo "[PIPELINE] Executing ${strategy.getName()} strategy..."
+        strategy.execute(this, mergedConfig)
+        echo "[PIPELINE] Strategy execution completed successfully"
+    } catch (Exception e) {
+        echo "[PIPELINE] ERROR: Strategy execution failed: ${e.message}"
+        throw e
+    } finally {
+        echo "[PIPELINE] Pipeline cleanup complete"
+    }
+}
+
+/**
+ * Instantiate strategy by name
+ */
+private PipelineStrategy instantiateStrategy(String strategyName) {
+    switch (strategyName?.toLowerCase()) {
+        case 'uv-python':
+        case 'python':
+        case 'uvpython':
+            return new UVPythonPipelineStrategy()
+        case 'docker-build':
+        case 'docker':
+        case 'dockerbuild':
+            return new DockerBuildStrategy()
+        default:
+            return null
+    }
+}
+
+/**
+ * Auto-detect strategy based on project files
+ */
+private PipelineStrategy autoDetectStrategy() {
+    // Try each strategy in priority order
+    List<PipelineStrategy> strategies = [
+        new UVPythonPipelineStrategy(),
+        new DockerBuildStrategy()
+    ]
+
+    for (PipelineStrategy strategy : strategies) {
+        echo "[PIPELINE] Trying strategy: ${strategy.getName()}..."
+        if (strategy.validate(this)) {
+            echo "[PIPELINE] ✓ Strategy '${strategy.getName()}' validation passed"
+            return strategy
+        } else {
+            echo "[PIPELINE] ✗ Strategy '${strategy.getName()}' validation failed"
+        }
+    }
+
+    return null
+}
+
+/**
+ * Helper class for registering hooks via DSL
+ */
+class HooksRegistrar implements Serializable {
+    private final HooksManager hooksManager
+
+    HooksRegistrar(HooksManager hooksManager) {
+        this.hooksManager = hooksManager
+    }
+
+    def methodMissing(String name, def args) {
+        if (args.length == 1 && args[0] instanceof Closure) {
+            hooksManager.registerHook(name, args[0] as Closure)
+        } else {
+            throw new IllegalArgumentException("Hook '${name}' must be called with a single Closure argument")
         }
     }
 }

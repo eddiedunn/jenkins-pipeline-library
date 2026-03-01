@@ -41,7 +41,7 @@ Removes agent from Jenkins
 
 ### Jenkins Pipeline
 
-**Location**: https://jenkins.mesh.example.com/job/cleanup-offline-hetzner-agents/
+**Location**: https://jenkins.your-domain.example.com/job/cleanup-offline-hetzner-agents/
 
 **Source**: `examples/cleanup-offline-agents.jenkinsfile`
 
@@ -162,11 +162,11 @@ curl -H "Authorization: Bearer $TOKEN" https://api.hetzner.cloud/v1/servers | \
 ```bash
 # Check job exists
 ssh build-01 "curl -s 'http://localhost:3333/job/cleanup-offline-hetzner-agents/api/json' \
-  --user 'your-username:$(gopass show jenkins/vps/users/your-username/api-token)'" | jq '.name'
+  --user 'your-jenkins-user:$(gopass show jenkins/vps/users/your-jenkins-user/api-token)'" | jq '.name'
 
 # Check cron trigger
 ssh build-01 "curl -s 'http://localhost:3333/job/cleanup-offline-hetzner-agents/config.xml' \
-  --user 'your-username:$(gopass show jenkins/vps/users/your-username/api-token)'" | grep -A 2 "TimerTrigger"
+  --user 'your-jenkins-user:$(gopass show jenkins/vps/users/your-jenkins-user/api-token)'" | grep -A 2 "TimerTrigger"
 ```
 
 **Fixes**:
@@ -208,7 +208,7 @@ store.addCredentials(com.cloudbees.plugins.credentials.domains.Domain.global(), 
 GROOVY
 
 curl -X POST 'http://localhost:3333/manage/scriptText' \
-  --user 'your-username:$(gopass show jenkins/vps/users/your-username/api-token)' \
+  --user 'your-jenkins-user:$(gopass show jenkins/vps/users/your-jenkins-user/api-token)' \
   --data-urlencode \"script@/tmp/create-cred.groovy\"
 "
 ```
@@ -258,12 +258,12 @@ offlineAgents.each { agent ->
 ```bash
 # Check if agents are actually offline
 ssh build-01 "curl -s 'http://localhost:3333/computer/api/json?tree=computer[displayName,offline]' \
-  --user 'your-username:$(gopass show jenkins/vps/users/your-username/api-token)'" | \
+  --user 'your-jenkins-user:$(gopass show jenkins/vps/users/your-jenkins-user/api-token)'" | \
   jq '.computer[] | select(.displayName | startswith("jenkins-agent-"))'
 
 # Check agent descriptions for server IDs
 ssh build-01 "curl -s 'http://localhost:3333/computer/jenkins-agent-XX-XXXXXXXX/api/json?tree=description' \
-  --user 'your-username:$(gopass show jenkins/vps/users/your-username/api-token)'" | jq .
+  --user 'your-jenkins-user:$(gopass show jenkins/vps/users/your-jenkins-user/api-token)'" | jq .
 ```
 
 **Common Causes**:
@@ -298,7 +298,7 @@ ssh build-01 "curl -s 'http://localhost:3333/computer/jenkins-agent-XX-XXXXXXXX/
 
 ```bash
 ssh build-01 "curl -X POST 'http://localhost:3333/job/cleanup-offline-hetzner-agents/build' \
-  --user 'your-username:$(gopass show jenkins/vps/users/your-username/api-token)'"
+  --user 'your-jenkins-user:$(gopass show jenkins/vps/users/your-jenkins-user/api-token)'"
 ```
 
 ### Cleanup Specific VM
@@ -323,7 +323,7 @@ if (node) {
 GROOVY
 
 curl -X POST 'http://localhost:3333/manage/scriptText' \
-  --user 'your-username:$(gopass show jenkins/vps/users/your-username/api-token)' \
+  --user 'your-jenkins-user:$(gopass show jenkins/vps/users/your-jenkins-user/api-token)' \
   --data-urlencode \"script@/tmp/remove-agent.groovy\"
 "
 ```
@@ -337,7 +337,7 @@ curl -X POST 'http://localhost:3333/manage/scriptText' \
 # cleanup-all-orphaned-vms.sh
 
 TOKEN=$(gopass show infrastructure/hetzner/api-token)
-JENKINS_TOKEN=$(gopass show jenkins/vps/users/your-username/api-token)
+JENKINS_TOKEN=$(gopass show jenkins/vps/users/your-jenkins-user/api-token)
 
 echo "🔍 Finding all jenkins-agent VMs..."
 curl -s -H "Authorization: Bearer $TOKEN" https://api.hetzner.cloud/v1/servers | \
@@ -351,7 +351,7 @@ curl -s -H "Authorization: Bearer $TOKEN" https://api.hetzner.cloud/v1/servers |
 
     # Remove from Jenkins
     ssh build-01 "curl -s -X POST 'http://localhost:3333/manage/scriptText' \
-      --user 'your-username:$JENKINS_TOKEN' \
+      --user 'your-jenkins-user:$JENKINS_TOKEN' \
       --data-urlencode \"script=jenkins.model.Jenkins.instance.removeNode(jenkins.model.Jenkins.instance.getNode('$name'))\""
 
     echo "✅ Cleaned up $name"
@@ -410,4 +410,4 @@ echo "🎉 Cleanup complete"
 - [TROUBLESHOOTING.md](./TROUBLESHOOTING.md) - General troubleshooting
 - [ADR-001-no-mesh-enrollment.md](./ADR-001-no-mesh-enrollment.md) - Architecture decisions
 - [CHANGELOG-2026-01-04.md](./CHANGELOG-2026-01-04.md) - Implementation details
-- Jenkins job: https://jenkins.mesh.example.com/job/cleanup-offline-hetzner-agents/
+- Jenkins job: https://jenkins.your-domain.example.com/job/cleanup-offline-hetzner-agents/

@@ -58,7 +58,7 @@ ansible-playbook -e 'ansible_ssh_common_args="-oStrictHostKeyChecking=no"' playb
 
 ### 2. Ansible Installation in Jenkins Container
 
-**File**: `your-infra/roles/jenkins_dev/templates/jenkins.container.j2`
+**File**: `your-infra-repo/roles/jenkins_dev/templates/jenkins.container.j2`
 **Lines**: 38-40
 
 ```diff
@@ -292,7 +292,7 @@ Ephemeral Hetzner agent | Server ID: 116719943 | IP: 49.13.128.101
 2. **jenkins-hetzner-provisioner** (SSH Username with private key) *[Already existed, documented]*
    - **Type**: SSH Username with private key
    - **Username**: `root`
-   - **Private Key**: From `gopass show your-org-ca/jenkins-provisioner-ssh-key`
+   - **Private Key**: From `gopass show your-ca/jenkins-provisioner-ssh-key`
    - **Used by**: SSH launcher to connect to ephemeral agents
 
 **Setup Script**:
@@ -574,7 +574,7 @@ if (conn.responseCode != 200 && conn.responseCode != 204) {
 - **Branch**: `main`
 - **Commits**: `11db7df` → `feb3e50`
 - **Documentation**: `docs/` directory
-- **Related**: `your-infra` (Ansible role changes)
+- **Related**: `your-infra-repo` (Ansible role changes)
 
 **Key Files**:
 - `vars/provisionHetznerAgent.groovy` - Main provisioning logic
@@ -589,7 +589,7 @@ if (conn.responseCode != 200 && conn.responseCode != 204) {
 ## Contributors
 
 - Principal Polyglot Automation Architect (AI)
-- User (tmwsiy)
+- User (your-username)
 
 **Session Date**: 2026-01-04
 **Total Changes**: 8 commits, 4 files created, 6 files modified

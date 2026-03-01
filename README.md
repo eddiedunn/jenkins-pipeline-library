@@ -6,12 +6,27 @@ Jenkins Shared Library for provisioning **ephemeral Hetzner Cloud agents** integ
 
 ## 🎯 Features
 
+### Agent Infrastructure
 - **On-Demand Agents** - Spin up Hetzner VMs only when needed
 - **Two-Phase Lifecycle** - Idle timeout (5 min) + automatic cleanup when offline
 - **Parameterized Sizing** - Choose VM specs per job (cx22, cx32, cx42, etc.)
 - **Direct SSH Connection** - No mesh enrollment overhead, 35% faster provisioning
 - **No Custom Images** - Uses public Debian images, configured via Ansible
 - **Portable Design** - Minimal Hetzner-specific code, easy to adapt to other providers
+
+### Strategy-Based Pipelines
+- **UV Python Pipeline** - Modern Python CI/CD with first-class UV support
+  - Intelligent package manager auto-detection (UV, Poetry, pip)
+  - Hybrid versioning with PEP 440 compliance
+  - Multi-artifact publishing (wheels + Docker images)
+  - Comprehensive security scanning
+  - Lifecycle hooks for customization
+- **Docker Build Strategy** - Specialized for base images and infrastructure containers
+  - Automated version detection (git tags, env vars, SHA)
+  - Multi-tag support for flexible distribution
+  - Build args integration for version and registry management
+  - Private registry authentication
+  - Metadata publishing for audit trails
 
 ---
 
@@ -43,7 +58,191 @@ Jenkins Shared Library for provisioning **ephemeral Hetzner Cloud agents** integ
 
 ---
 
+## 🏗️ Strategy-Based Pipeline Architecture
+
+This library provides a **strategy pattern** for Jenkins pipelines, allowing teams to use pre-configured pipeline templates for common project types.
+
+### Strategy Pattern Overview
+
+Instead of writing custom Jenkinsfiles for each project, strategies encapsulate best practices and common patterns:
+
+```
+┌────────────────────────────────────────────────────────────────┐
+│  Your Project (Jenkinsfile)                                    │
+│  @Library('pipeline-library') _                         │
+│  pythonPipeline { ... }  OR  pipelineLibrary { ... }          │
+└────────────────┬─────────────────────────────────────────────┘
+                 │
+                 └──> Strategy Selection
+                      ├─ Project Type Detection
+                      ├─ Configuration Parsing
+                      └─ Execution
+                           │
+                           ├──────────────────────────────────────┐
+                           │                                      │
+                    ┌──────▼─────────┐              ┌────────────▼────┐
+                    │ UVPython       │              │ DockerBuild     │
+                    │ Strategy       │              │ Strategy        │
+                    │                │              │                 │
+                    │ • Tests        │              │ • Version       │
+                    │ • Security     │              │   Detection     │
+                    │ • Wheels       │              │ • Build Args    │
+                    │ • Docker Img   │              │ • Multi-Tags    │
+                    └────────────────┘              └─────────────────┘
+```
+
+### Available Strategies
+
+| Strategy | Use Case | Configuration | Documentation |
+|----------|----------|---------------|---------------|
+| **UVPythonPipelineStrategy** | Python projects with UV/Poetry/pip | `pythonPipeline { ... }` | [docs/strategies/uv-python-strategy.md](docs/strategies/uv-python-strategy.md) |
+| **DockerBuildStrategy** | Docker base images & infrastructure | `pipelineLibrary { projectType = 'docker-build' }` | [docs/strategies/docker-build-strategy.md](docs/strategies/docker-build-strategy.md) |
+
+### Lifecycle Hooks System
+
+Both strategies support **lifecycle hooks** for customizing the build process:
+
+```groovy
+pythonPipeline {
+    hooks {
+        beforeBuild     { /* Prepare environment */ }
+        afterBuild      { /* Generate artifacts */ }
+        beforeTest      { /* Start services (DB, Redis) */ }
+        afterTest       { /* Cleanup test containers */ }
+        beforePublish   { /* Final validation */ }
+        afterPublish    { /* Trigger deployments */ }
+        customBuild     { /* Override entire build */ }
+    }
+}
+```
+
+**Execution Context:**
+- **Inside Docker**: `beforeBuild`, `afterBuild`, `beforePublish`, `afterPublish`, `customBuild`
+- **On Host**: `beforeTest`, `afterTest` (can start/stop Docker containers for services)
+
+See strategy docs for detailed hook examples (database containers, code generation, etc.)
+
+---
+
 ## 🚀 Quick Start
+
+### Strategy-Based Pipelines
+
+#### Python Projects (UVPythonPipelineStrategy)
+
+**Minimal Jenkinsfile** (auto-detects UV/Poetry/pip):
+
+```groovy
+@Library('jenkins-pipeline-library') _
+
+pythonPipeline {
+    // That's it! The strategy handles:
+    // - Package manager detection
+    // - Tests & linting
+    // - Security scanning
+    // - Wheel building
+}
+```
+
+**With Custom Configuration**:
+
+```groovy
+@Library('jenkins-pipeline-library') _
+
+pythonPipeline {
+    buildPythonImageTag = '3.12-slim'
+    testCommand = 'pytest --cov=src --cov-report=html'
+    lintCommand = 'ruff check . && black --check .'
+
+    // Publish wheel to Artifactory
+    publishWheel = true
+    packageRepositoryUrl = 'https://artifactory.company.com/pypi-local'
+    packageRepositoryCredentialsId = 'artifactory-creds'
+
+    // Also publish Docker image
+    publishImage = true
+    dockerImageName = 'myorg/myapp'
+    dockerRegistry = 'registry.company.com'
+    dockerCredentialsId = 'registry-creds'
+}
+```
+
+**With Lifecycle Hooks** (e.g., database for integration tests):
+
+```groovy
+@Library('jenkins-pipeline-library') _
+
+def testContainerId = null
+
+pythonPipeline {
+    hooks {
+        beforeTest {
+            echo "Starting PostgreSQL for tests..."
+            testContainerId = sh(
+                script: '''
+                    docker run -d --name postgres-${BUILD_NUMBER} \
+                        -e POSTGRES_PASSWORD=testpass \
+                        -p 5432:5432 postgres:15-alpine
+                ''',
+                returnStdout: true
+            ).trim()
+        }
+
+        afterTest {
+            sh "docker rm -f ${testContainerId} || true"
+        }
+    }
+}
+```
+
+**For detailed UV Python strategy documentation**, see [docs/strategies/uv-python-strategy.md](docs/strategies/uv-python-strategy.md)
+
+#### Docker Base Image Projects (DockerBuildStrategy)
+
+**Minimal Jenkinsfile**:
+
+```groovy
+@Library('jenkins-pipeline-library') _
+
+pipelineLibrary {
+    projectType = 'docker-build'
+    dockerImageName = 'python-custom-base'
+    publishImage = true
+}
+```
+
+**Advanced Configuration**:
+
+```groovy
+@Library('jenkins-pipeline-library') _
+
+pipelineLibrary {
+    projectType = 'docker-build'
+    dockerImageName = 'python-odbc'
+    dockerRegistry = 'harbor.company.com'
+    dockerCredentialsId = 'harbor-creds'
+    dockerTags = ['latest', 'stable', 'v3.11']
+
+    // Pass custom build args
+    dockerBuildArgs = [
+        PYTHON_VERSION: '3.11',
+        INSTALL_ODBC: 'true'
+    ]
+
+    // Internal PyPI for air-gapped environments
+    pypiIndexUrl = 'https://pypi.company.com/simple'
+
+    publishImage = true
+}
+```
+
+**For detailed Docker Build strategy documentation**, see [docs/strategies/docker-build-strategy.md](docs/strategies/docker-build-strategy.md)
+
+---
+
+### Ephemeral Hetzner Agents (Legacy)
+
+If you prefer provisioning on-demand VM agents:
 
 ### 1. Prerequisites
 
@@ -95,11 +294,11 @@ scp resources/ansible/configure-jenkins-agent.yml \
 1. Navigate: **Manage Jenkins** → **Configure System** → **Global Pipeline Libraries**
 2. Click **Add**
 3. Configure:
-   - **Name**: `jenkins-pipeline-library`
+   - **Name**: `pipeline-library`
    - **Default version**: `main`
    - **Retrieval method**: Modern SCM
    - **Source Code Management**: Git
-   - **Project Repository**: `/Users/tmwsiy/code/jenkins-pipeline-library` (or git remote URL)
+   - **Project Repository**: `https://github.com/your-org/jenkins-pipeline-library.git` (or git remote URL)
    - **Behaviors**: Discover branches
 
 4. Save
@@ -109,7 +308,7 @@ scp resources/ansible/configure-jenkins-agent.yml \
 Create a new Pipeline job with this Jenkinsfile:
 
 ```groovy
-@Library('jenkins-pipeline-library') _
+@Library('pipeline-library') _
 
 pipeline {
     agent none
@@ -359,14 +558,30 @@ See: [docs/ADR-001-no-mesh-enrollment.md](docs/ADR-001-no-mesh-enrollment.md) fo
 
 ```
 jenkins-pipeline-library/
-├── vars/                                    # User-facing pipeline steps
-│   ├── provisionHetznerAgent.groovy
-│   └── destroyHetznerAgent.groovy
-├── src/com/pipeline/                        # Library classes
+├── vars/                                    # User-facing pipeline steps (Groovy DSL)
+│   ├── pythonPipeline.groovy               # UVPythonPipelineStrategy entry point
+│   ├── pipelineLibrary.groovy             # Generic strategy dispatcher
+│   ├── provisionHetznerAgent.groovy        # Hetzner VM provisioning
+│   └── destroyHetznerAgent.groovy          # Hetzner VM destruction
+├── src/com/pipeline/                        # Library implementation classes
+│   ├── strategies/
+│   │   ├── UVPythonPipelineStrategy.groovy # Python CI/CD strategy
+│   │   └── DockerBuildStrategy.groovy      # Docker build strategy
 │   └── HetznerClient.groovy                 # Hetzner API wrapper
+├── docs/                                    # Documentation
+│   ├── strategies/
+│   │   ├── uv-python-strategy.md           # UV Python strategy guide
+│   │   └── docker-build-strategy.md        # Docker build strategy guide
+│   ├── TROUBLESHOOTING.md
+│   ├── ADR-001-no-mesh-enrollment.md
+│   ├── OPERATIONS-cleanup-job.md
+│   └── CHANGELOG-2026-01-04.md
 ├── resources/ansible/                       # Ansible playbooks
-│   └── configure-jenkins-agent.yml
+│   └── configure-jenkins-agent.yml         # Agent setup playbook
 └── examples/                                # Example Jenkinsfiles
+    ├── python-minimal.jenkinsfile
+    ├── python-with-wheels.jenkinsfile
+    ├── docker-build.jenkinsfile
     ├── sample-build-with-ephemeral-agent.jenkinsfile
     └── cleanup-expired-agents.jenkinsfile
 ```
@@ -391,6 +606,108 @@ ansible-playbook \
 
 ---
 
+## 🔄 Migration Guide
+
+### From Legacy pythonPipeline.groovy to Strategy-Based Approach
+
+If you have existing Python projects using a custom pipeline script, migrating to the **UVPythonPipelineStrategy** is straightforward:
+
+#### Before (Custom Pipeline)
+
+```groovy
+pipeline {
+    agent any
+    stages {
+        stage('Setup') {
+            steps {
+                sh 'python3 -m venv venv'
+                sh '. venv/bin/activate && pip install -e .[dev]'
+            }
+        }
+        stage('Lint') {
+            steps {
+                sh '. venv/bin/activate && ruff check .'
+            }
+        }
+        stage('Test') {
+            steps {
+                sh '. venv/bin/activate && pytest'
+            }
+        }
+        stage('Build') {
+            steps {
+                sh '. venv/bin/activate && python -m build'
+            }
+        }
+    }
+}
+```
+
+#### After (Strategy-Based)
+
+```groovy
+@Library('jenkins-pipeline-library') _
+
+pythonPipeline {
+    // Optional: customize if needed
+    // buildPythonImageTag = '3.12-slim'
+    // testCommand = 'pytest --cov'
+    // lintCommand = 'ruff check .'
+}
+```
+
+#### Migration Checklist
+
+1. **Add `pyproject.toml`** if you only have `setup.py`:
+   ```bash
+   pip install setuptools-py2cfg
+   setuptools-py2cfg setup.py
+   ```
+
+2. **Choose your package manager**:
+   - **UV** (recommended): `pip install uv && uv init` → Creates `uv.lock`
+   - **Poetry**: `poetry init` → Creates `poetry.lock`
+   - **pip**: Strategy auto-detects when no lockfile exists
+
+3. **Create simple Jenkinsfile**:
+   ```groovy
+   @Library('jenkins-pipeline-library') _
+   pythonPipeline { }
+   ```
+
+4. **Test on feature branch first**
+   ```bash
+   git checkout -b feature/migrate-to-strategy
+   git add Jenkinsfile pyproject.toml uv.lock
+   git commit -m "Migrate to UVPythonPipelineStrategy"
+   git push origin feature/migrate-to-strategy
+   ```
+
+5. **Merge to main** once verified
+
+#### Key Differences & Benefits
+
+| Aspect | Before | After |
+|--------|--------|-------|
+| **Configuration** | Verbose Jenkinsfile (50+ lines) | Simple 3-5 lines |
+| **Package Manager** | Manual pip management | Auto-detect UV/Poetry/pip |
+| **Testing** | Manual pytest invocation | Built-in with configurable command |
+| **Security** | Manual scanning | Built-in Ruff security scan |
+| **Versioning** | Manual version handling | PEP 440 compliant hybrid versioning |
+| **Docker Support** | Not included | Built-in support |
+| **Customization** | Limited | Lifecycle hooks for any scenario |
+
+### Benefits of Strategy-Based Approach
+
+✅ **Zero-Configuration**: Works out-of-the-box for most projects
+✅ **Best Practices**: Encodes industry standards for Python/Docker builds
+✅ **Consistency**: All Python projects follow the same pattern
+✅ **Flexibility**: Lifecycle hooks allow customization when needed
+✅ **Maintainability**: Updates to strategy benefit all projects automatically
+✅ **Security**: Built-in scanning and isolation via Docker containers
+
+---
+
 ## 🚧 Future Enhancements
 
 - [ ] UFW firewall rules limiting SSH to build-01 public IP
@@ -404,18 +721,32 @@ ansible-playbook \
 
 ## 📚 Documentation
 
+### Strategy Guides
+
 | Document | Description |
 |----------|-------------|
-| [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Comprehensive troubleshooting guide for Ansible, VMs, Jenkins issues |
-| [ADR-001-no-mesh-enrollment.md](docs/ADR-001-no-mesh-enrollment.md) | Architecture decision to use direct SSH instead of mesh enrollment |
-| [OPERATIONS-cleanup-job.md](docs/OPERATIONS-cleanup-job.md) | Operational runbook for the cleanup job (health checks, troubleshooting) |
-| [CHANGELOG-2026-01-04.md](docs/CHANGELOG-2026-01-04.md) | Complete change history with technical details |
+| [docs/strategies/uv-python-strategy.md](docs/strategies/uv-python-strategy.md) | Complete guide to UVPythonPipelineStrategy: package managers, hooks, versioning, publishing wheels & Docker images |
+| [docs/strategies/docker-build-strategy.md](docs/strategies/docker-build-strategy.md) | Complete guide to DockerBuildStrategy: version detection, build args, multi-tag support, examples |
+
+### Infrastructure & Operations
+
+| Document | Description |
+|----------|-------------|
+| [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Comprehensive troubleshooting for Ansible, VMs, Jenkins, Hetzner API issues |
+| [docs/ADR-001-no-mesh-enrollment.md](docs/ADR-001-no-mesh-enrollment.md) | Architecture decision: direct SSH vs. mesh enrollment trade-offs |
+| [docs/OPERATIONS-cleanup-job.md](docs/OPERATIONS-cleanup-job.md) | Operational runbook for the cleanup job (health checks, troubleshooting) |
+| [docs/CHANGELOG-2026-01-04.md](docs/CHANGELOG-2026-01-04.md) | Complete change history with technical details |
 
 **Key Topics:**
+- Strategy pattern for Jenkins pipelines
+- Package manager auto-detection (UV, Poetry, pip)
+- Lifecycle hooks for build customization
+- Hybrid versioning (PEP 440 compliant)
+- Docker integration for isolated builds
+- Version detection and multi-tag publishing
 - Python 3.13 argparse compatibility fix
-- Two-phase lifecycle (idle timeout + cleanup)
-- Jenkins Groovy API for agent registration
-- Hetzner VM management
+- Two-phase VM lifecycle (idle timeout + cleanup)
+- Hetzner API integration
 - Common error messages and solutions
 
 ---
@@ -438,7 +769,7 @@ MIT License - See [LICENSE](LICENSE)
 ## 📞 Support
 
 - **Issues**: Create a GitHub issue
-- **Documentation**: See [Star Blue Infrastructure docs](https://github.com/tmwsiy/your-infra)
+- **Documentation**: See [Jenkins Pipeline Library docs
 
 ---
 

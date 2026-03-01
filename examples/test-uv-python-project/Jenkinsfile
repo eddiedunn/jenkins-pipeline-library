@@ -1,0 +1,25 @@
+@Library('jenkins-pipeline-library') _
+
+pythonPipeline {
+    strategy = 'uv-python'
+
+    // Test different configurations
+    pypiIndexUrl = env.PYPI_INDEX_URL ?: 'https://pypi.org/simple'
+
+    runTests = true
+    runLinting = true
+    runSecurityScan = true
+    buildWheel = true
+    publishWheel = false  // Don't actually publish in test
+    publishImage = false
+
+    // Test hook functionality
+    hooks {
+        beforeBuild {
+            echo "Custom beforeBuild hook executed"
+        }
+        afterBuild {
+            echo "Custom afterBuild hook executed"
+        }
+    }
+}

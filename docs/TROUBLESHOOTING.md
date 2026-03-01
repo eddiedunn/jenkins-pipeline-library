@@ -129,7 +129,7 @@ curl -H "Authorization: Bearer $TOKEN" https://api.hetzner.cloud/v1/servers | \
 
 # Check offline agents in Jenkins
 ssh build-01 "curl -s 'http://localhost:3333/computer/api/json?tree=computer[displayName,offline]' \
-  --user 'your-username:$(gopass show jenkins/vps/users/your-username/api-token)'" | jq '.computer[] | select(.offline == true)'
+  --user 'your-jenkins-user:$(gopass show jenkins/vps/users/your-jenkins-user/api-token)'" | jq '.computer[] | select(.offline == true)'
 ```
 
 **Solution:**
@@ -138,11 +138,11 @@ Ensure cleanup job is running:
 ```bash
 # Check cleanup job exists
 ssh build-01 "curl -s 'http://localhost:3333/job/cleanup-offline-hetzner-agents/api/json' \
-  --user 'your-username:$(gopass show jenkins/vps/users/your-username/api-token)'" | jq '.name, .nextBuildNumber'
+  --user 'your-jenkins-user:$(gopass show jenkins/vps/users/your-jenkins-user/api-token)'" | jq '.name, .nextBuildNumber'
 
 # Trigger manual cleanup
 ssh build-01 "curl -X POST 'http://localhost:3333/job/cleanup-offline-hetzner-agents/build' \
-  --user 'your-username:$(gopass show jenkins/vps/users/your-username/api-token)'"
+  --user 'your-jenkins-user:$(gopass show jenkins/vps/users/your-jenkins-user/api-token)'"
 ```
 
 **Manual Cleanup Script:**
@@ -196,7 +196,7 @@ Agent registers in Jenkins but shows offline immediately, never connects.
 ```bash
 # Check agent launcher logs
 ssh build-01 "curl -s 'http://localhost:3333/computer/jenkins-agent-XX-XXXXXXXX/log' \
-  --user 'your-username:$(gopass show jenkins/vps/users/your-username/api-token)'"
+  --user 'your-jenkins-user:$(gopass show jenkins/vps/users/your-jenkins-user/api-token)'"
 ```
 
 ---
@@ -351,16 +351,16 @@ curl -X DELETE -H "Authorization: Bearer $TOKEN" https://api.hetzner.cloud/v1/se
 
 ### Jenkins API
 ```bash
-TOKEN=$(gopass show jenkins/vps/users/your-username/api-token)
+TOKEN=$(gopass show jenkins/vps/users/your-jenkins-user/api-token)
 
 # List all computers (agents)
-ssh build-01 "curl -s 'http://localhost:3333/computer/api/json' --user 'your-username:$TOKEN'" | jq .
+ssh build-01 "curl -s 'http://localhost:3333/computer/api/json' --user 'your-jenkins-user:$TOKEN'" | jq .
 
 # Trigger cleanup job
-ssh build-01 "curl -X POST 'http://localhost:3333/job/cleanup-offline-hetzner-agents/build' --user 'your-username:$TOKEN'"
+ssh build-01 "curl -X POST 'http://localhost:3333/job/cleanup-offline-hetzner-agents/build' --user 'your-jenkins-user:$TOKEN'"
 
 # Check build console
-ssh build-01 "curl -s 'http://localhost:3333/job/test-ephemeral-agent/BUILD_NUM/consoleText' --user 'your-username:$TOKEN'"
+ssh build-01 "curl -s 'http://localhost:3333/job/test-ephemeral-agent/BUILD_NUM/consoleText' --user 'your-jenkins-user:$TOKEN'"
 ```
 
 ---

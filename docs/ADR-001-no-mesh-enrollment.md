@@ -224,7 +224,7 @@ vars/provisionHetznerAgent.groovy
 - Updated agent description to show public IP (line 231)
 ```
 
-**your-infra:**
+**your-infra-repo:**
 ```
 resources/ansible/configure-jenkins-agent.yml
 - Removed Headscale enrollment tasks

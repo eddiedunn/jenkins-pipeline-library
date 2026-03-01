@@ -1,45 +1,51 @@
 # Setup Instructions
 
-## ✅ Completed Steps
+## Prerequisites
 
-### 1. SSH Key Generation
-- ✅ Generated ED25519 key pair at `~/.ssh/jenkins-hetzner-provisioner`
-- ✅ Private key stored in gopass: `hetzner/jenkins-provisioner-ssh-key`
-- ✅ Public key stored in gopass: `hetzner/jenkins-provisioner-ssh-key-pub`
+Before following these steps, ensure you have:
+- A Hetzner Cloud account with an API token
+- Jenkins installed and accessible
+- SSH key pair for provisioning agents (generate with `ssh-keygen -t ed25519`)
+- gopass or equivalent secret manager (optional, for storing credentials)
 
-### 2. Pipeline Library Structure
+## Pipeline Library Structure
 ```
 jenkins-pipeline-library/
 ├── vars/
-│   ├── provisionHetznerAgent.groovy       ✅ Created
-│   └── destroyHetznerAgent.groovy         ✅ Created
-├── src/com/pipeline/
-│   └── HetznerClient.groovy               ✅ Created
+│   ├── provisionHetznerAgent.groovy
+│   └── destroyHetznerAgent.groovy
+├── src/com/
+│   └── HetznerClient.groovy
 ├── resources/ansible/
-│   └── configure-jenkins-agent.yml        ✅ Created
+│   └── configure-jenkins-agent.yml
 ├── examples/
-│   ├── sample-build-with-ephemeral-agent.jenkinsfile  ✅ Created
-│   └── cleanup-expired-agents.jenkinsfile             ✅ Created
-├── README.md                              ✅ Created
-└── SETUP.md                               ✅ This file
+│   ├── sample-build-with-ephemeral-agent.jenkinsfile
+│   └── cleanup-expired-agents.jenkinsfile
+├── README.md
+└── SETUP.md                               (this file)
 ```
 
 ---
 
-## 🔧 Next Steps (When Jenkins is Healthy)
+## Steps
 
-### Step 1: Upload SSH Key to Hetzner Cloud
+### Step 1: Generate and Upload SSH Key for Hetzner
 
 ```bash
-# Copy this public key:
-ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOg2jivUNMfnGcnYSKtHlB9FLRTOdT8pXPgdMPrAWRdH jenkins-hetzner-provisioner@your-org
+# Generate a dedicated key pair for Jenkins agent provisioning
+ssh-keygen -t ed25519 -C "jenkins-hetzner-provisioner" \
+    -f ~/.ssh/jenkins-hetzner-provisioner
+
+# Store private key in your secret manager (optional)
+gopass insert hetzner/jenkins-provisioner-ssh-key < ~/.ssh/jenkins-hetzner-provisioner
+gopass insert hetzner/jenkins-provisioner-ssh-key-pub < ~/.ssh/jenkins-hetzner-provisioner.pub
 ```
 
-**Upload via Hetzner Cloud Console:**
+**Upload the public key via the Hetzner Cloud Console:**
 1. Navigate to: https://console.hetzner.cloud/projects/YOUR_PROJECT/security/sshkeys
 2. Click "Add SSH Key"
-3. Name: `jenkins-provisioner`
-4. Paste public key above
+3. Name: `jenkins-hetzner-provisioner`
+4. Paste the contents of `~/.ssh/jenkins-hetzner-provisioner.pub`
 5. Save
 
 ### Step 2: Configure Jenkins Credentials
@@ -49,7 +55,7 @@ ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOg2jivUNMfnGcnYSKtHlB9FLRTOdT8pXPgdMPrAWRdH
 2. Click "Add Credentials"
 3. **Kind**: Secret text
 4. **ID**: `hetzner-api-token`
-5. **Secret**: Run `gopass show hetzner/jenkins-agent-api-token` and paste
+5. **Secret**: Your Hetzner Cloud API token
 6. **Description**: Hetzner Cloud API Token for ephemeral agents
 7. Save
 
@@ -59,14 +65,14 @@ ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOg2jivUNMfnGcnYSKtHlB9FLRTOdT8pXPgdMPrAWRdH
 3. **ID**: `jenkins-agent-ssh-key`
 4. **Username**: `jenkins`
 5. **Private Key**: Click "Enter directly"
-6. Run `gopass show hetzner/jenkins-provisioner-ssh-key` and paste
+6. Paste the contents of `~/.ssh/jenkins-hetzner-provisioner`
 7. **Description**: SSH key for Jenkins ephemeral agents
 8. Save
 
 ### Step 3: Install Jenkins SSH Slaves Plugin
 
 ```bash
-ssh build-01
+ssh your-jenkins-server
 
 # Check if plugin is installed
 sudo -u jenkins java -jar /var/jenkins_home/war/WEB-INF/lib/cli.jar \
@@ -87,9 +93,9 @@ sudo systemctl restart jenkins  # or however Jenkins is managed
 ```bash
 # From your workstation
 scp resources/ansible/configure-jenkins-agent.yml \
-    build-01:/tmp/
+    your-jenkins-server:/tmp/
 
-ssh build-01
+ssh your-jenkins-server
 sudo mkdir -p /var/jenkins_home/ansible
 sudo mv /tmp/configure-jenkins-agent.yml /var/jenkins_home/ansible/
 sudo chown -R jenkins:jenkins /var/jenkins_home/ansible
@@ -102,16 +108,14 @@ sudo chmod 644 /var/jenkins_home/ansible/configure-jenkins-agent.yml
 2. Scroll to **Global Pipeline Libraries**
 3. Click **Add**
 4. Configure:
-   - **Name**: `jenkins-pipeline-library`
+   - **Name**: `pipeline-library`
    - **Default version**: `main`
-   - **Load implicitly**: ❌ (unchecked - explicit @Library required)
-   - **Allow default version to be overridden**: ✅ (checked)
-   - **Include @Library changes in job recent changes**: ✅ (checked)
+   - **Load implicitly**: unchecked (explicit @Library required)
+   - **Allow default version to be overridden**: checked
+   - **Include @Library changes in job recent changes**: checked
    - **Retrieval method**: Modern SCM
    - **Source Code Management**: Git
-   - **Project Repository**:
-     - For local testing: `file:///Users/tmwsiy/code/jenkins-pipeline-library`
-     - For production: `https://github.com/your-org/jenkins-pipeline-library.git`
+   - **Project Repository**: `https://github.com/your-org/jenkins-pipeline-library.git`
    - **Behaviors**: Discover branches
 5. Click **Save**
 
@@ -126,8 +130,7 @@ sudo chmod 644 /var/jenkins_home/ansible/configure-jenkins-agent.yml
    - **SCM**: Git
    - **Repository URL**: Same as library
    - **Script Path**: `examples/cleanup-expired-agents.jenkinsfile`
-6. **OR** copy/paste from `examples/cleanup-expired-agents.jenkinsfile`
-7. Save
+6. Save
 
 ### Step 7: Test with Example Job
 
@@ -146,9 +149,9 @@ sudo chmod 644 /var/jenkins_home/ansible/configure-jenkins-agent.yml
 
 ---
 
-## 🧪 Testing Checklist
+## Testing Checklist
 
-- [ ] Hetzner SSH key uploaded and named `jenkins-provisioner`
+- [ ] Hetzner SSH key uploaded and named `jenkins-hetzner-provisioner`
 - [ ] Jenkins credentials configured (`hetzner-api-token`, `jenkins-agent-ssh-key`)
 - [ ] SSH Slaves plugin installed
 - [ ] Ansible playbook deployed to `/var/jenkins_home/ansible/`
@@ -156,7 +159,6 @@ sudo chmod 644 /var/jenkins_home/ansible/configure-jenkins-agent.yml
 - [ ] TTL cleanup job created and scheduled
 - [ ] Test job created
 - [ ] First test build successful (with keep-alive enabled)
-- [ ] Agent visible in Headscale: `ssh edge-01 'podman exec headscale headscale nodes list'`
 - [ ] Agent connects to Jenkins and goes online
 - [ ] Build executes successfully
 - [ ] Agent destroyed after TTL expires (via cleanup job)
@@ -164,32 +166,23 @@ sudo chmod 644 /var/jenkins_home/ansible/configure-jenkins-agent.yml
 
 ---
 
-## 🔍 Verification Commands
+## Verification Commands
 
 ```bash
-# 1. Check gopass secrets are stored
-gopass ls hetzner/
-
-# 2. Test Hetzner API access
-curl -H "Authorization: Bearer $(gopass show hetzner/jenkins-agent-api-token)" \
+# 1. Test Hetzner API access
+curl -H "Authorization: Bearer YOUR_HETZNER_API_TOKEN" \
      https://api.hetzner.cloud/v1/ssh_keys
 
-# 3. Verify Headscale is accessible
-ssh edge-01 'podman exec headscale headscale nodes list'
-
-# 4. Check if Jenkins can reach Headscale
-ssh build-01 'ssh edge-01 "podman exec headscale headscale nodes list"'
-
-# 5. List active Hetzner VMs (should be empty initially)
+# 2. List active Hetzner VMs (should be empty initially)
 hcloud server list --selector role=jenkins-agent
 
-# 6. Check Ansible playbook is accessible
-ssh build-01 'ls -la /var/jenkins_home/ansible/configure-jenkins-agent.yml'
+# 3. Check Ansible playbook is accessible on Jenkins controller
+ssh your-jenkins-server 'ls -la /var/jenkins_home/ansible/configure-jenkins-agent.yml'
 ```
 
 ---
 
-## 📊 Cost Monitoring
+## Cost Monitoring
 
 After first test, monitor costs:
 
@@ -201,13 +194,12 @@ hcloud server list --selector role=jenkins-agent
 hcloud server list --selector role=jenkins-agent -o json | jq '.[] | {name, labels}'
 
 # Estimate monthly cost
-# (Number of builds) × (Average build time in hours) × (VM hourly rate)
-# Example: 50 builds × 0.5 hours × €0.009 = €0.225/month
+# (Number of builds) x (Average build time in hours) x (VM hourly rate)
 ```
 
 ---
 
-## 🛑 Rollback Plan
+## Rollback Plan
 
 If testing fails and you need to clean up:
 
@@ -217,33 +209,17 @@ hcloud server list --selector role=jenkins-agent -o json | \
     jq -r '.[].id' | \
     xargs -I {} hcloud server delete {}
 
-# 2. Remove nodes from Headscale
-ssh edge-01 'podman exec headscale headscale nodes list --output json' | \
-    jq -r '.[] | select(.name | startswith("jenkins-agent")) | .name' | \
-    xargs -I {} ssh edge-01 "podman exec headscale headscale nodes delete {}"
+# 2. Delete Jenkins agents
+# Via Jenkins UI: Manage Jenkins -> Manage Nodes -> Delete offline agents
 
-# 3. Delete Jenkins agents
-# Via Jenkins UI: Manage Jenkins → Manage Nodes → Delete offline agents
-
-# 4. Remove library configuration
-# Via Jenkins UI: Manage Jenkins → Configure System → Remove library
+# 3. Remove library configuration
+# Via Jenkins UI: Manage Jenkins -> Configure System -> Remove library
 ```
 
 ---
 
-## 📝 Notes
+## Notes
 
-- **Headscale API**: Currently using SSH + CLI instead of REST API (no API key configured yet)
-- **Bootstrap URL**: Ansible uses IPv6 bootstrap URL for initial Headscale enrollment
-- **SSH Certificates**: Agents get SSH host keys signed by step-ca automatically
-- **Network**: All agent communication via Headscale mesh (100.64.0.0/10)
+- **SSH Key Name**: The SSH key name in Hetzner must match the `sshKeyName` parameter passed to `provisionHetznerAgent` (defaults to `jenkins-hetzner-provisioner`)
 - **Cleanup**: TTL-based reaper runs every 15 minutes to destroy expired agents
 - **Security**: Pre-auth keys are single-use with 1-hour expiry
-
----
-
-## 🚀 Ready to Test!
-
-When Jenkins is healthy, follow the steps above in order. Start with a test build using `KEEP_ALIVE=true` to verify the agent provisions correctly and you can SSH in for debugging if needed.
-
-**Good luck!** 🎉
